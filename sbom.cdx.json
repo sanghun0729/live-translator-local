@@ -6,7 +6,7 @@
     "component": {
       "type": "application",
       "name": "Live Translator Local",
-      "version": "0.6.0"
+      "version": "0.7.0"
     }
   },
   "components": [
@@ -360,7 +360,7 @@
     {
       "type": "file",
       "name": "python-win-x64.zip",
-      "version": "0.6.0",
+      "version": "0.7.0",
       "hashes": [
         {
           "alg": "SHA-256",
@@ -371,7 +371,7 @@
     {
       "type": "file",
       "name": "engine-win-x64.zip",
-      "version": "0.6.0",
+      "version": "0.7.0",
       "hashes": [
         {
           "alg": "SHA-256",
@@ -382,22 +382,22 @@
     {
       "type": "file",
       "name": "translator-app.zip",
-      "version": "0.6.0",
+      "version": "0.7.0",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "eec04b9fdec3dbb1a72aa0d84fbd61009b4f6d4b9636e0d35a17a712329ab130"
+          "content": "eb9519dce72c718b7b6d3522f33cb26fc071040220a26026f0707f05d9afbb78"
         }
       ]
     },
     {
       "type": "file",
       "name": "LiveTranslatorLocal.exe",
-      "version": "0.6.0",
+      "version": "0.7.0",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "319fbae2dccfe02ca7aca37a4a1d6bfc7dc2d2b30ee677593a9e8f7dac87991b"
+          "content": "83f110874cfdcb2b2cc4b770d87568d5973d75862951e0160b5d59fb56a92f39"
         }
       ]
     },
@@ -972,6 +972,30 @@
         {
           "type": "distribution",
           "url": "https://api.nuget.org/v3-flatcontainer/whisper.net.runtime.vulkan/1.9.1/whisper.net.runtime.vulkan.1.9.1.nupkg"
+        }
+      ]
+    },
+    {
+      "type": "machine-learning-model",
+      "name": "large-v3-turbo",
+      "version": "0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf",
+      "scope": "optional",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://huggingface.co/dropbox-dash/faster-whisper-large-v3-turbo/tree/0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf"
+        }
+      ]
+    },
+    {
+      "type": "machine-learning-model",
+      "name": "ggml-base.en-q5_1",
+      "version": "5359861c739e955e79d9a303bcbc70fb988958b1",
+      "scope": "optional",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://huggingface.co/ggerganov/whisper.cpp/tree/5359861c739e955e79d9a303bcbc70fb988958b1"
         }
       ]
     }

@@ -103,7 +103,8 @@ class App:
         self.source = field(4, 0, 1, "말하는 언어", "source", LANG, "영어")
         self.target = field(4, 1, 1, "자막 언어", "target", LANG, "한국어")
         self.device = field(6, 0, 2, "연산 장치", "device", DEVICES, "CPU")
-        self.model = field(8, 0, 1, "음성 인식 모델", "model", ["tiny", "base", "small"], "tiny")
+        choices = models.available_models(DEVICES[self.device.get()], LANG[self.source.get()])
+        self.model = field(8, 0, 1, "음성 인식 모델", "model", choices, "tiny")
         self.threads = field(8, 1, 1, "CPU 스레드", "threads", ["1", "2", "3", "4"], "2")
         self.profile = field(10, 0, 2, "번역 모드", "profile", PROFILES, "일반")
         self.profile.bind("<<ComboboxSelected>>", self.save_profile)
@@ -112,7 +113,7 @@ class App:
         self.game_button.grid(row=11, column=1, sticky="ew", padx=(0, 4))
         self.download = ttk.Button(left, text="모델 관리 · PC 테스트", command=self.install_models)
         self.download.grid(row=12, column=0, columnspan=2, sticky="ew", pady=(14, 0))
-        for box in (self.model, self.device, self.input):
+        for box in (self.model, self.device, self.source, self.input):
             box.bind("<<ComboboxSelected>>", lambda _: self.controls())
 
         right = tk.Frame(body, bg=BG)
@@ -170,6 +171,11 @@ class App:
 
     def controls(self):
         idle = not self.process and not self.busy
+        choices = models.available_models(DEVICES[self.device.get()], LANG[self.source.get()])
+        self.model.configure(values=choices)
+        if self.model.get() not in choices:
+            self.model.set("tiny")
+            self.status.set("선택한 장치·언어에 맞춰 음성 모델을 tiny로 변경했습니다.")
         for box in self.fields:
             box.configure(state="readonly" if idle else "disabled")
         if PROFILES[self.profile.get()] == "military":
@@ -301,7 +307,7 @@ class App:
     def install_models(self):
         ModelManager(self.root, DEVICES[self.device.get()], self.device.get(), int(self.threads.get()),
                      self.model.get(), self.apply_model, self.connect_models, PROFILES[self.profile.get()],
-                     self.game_args())
+                     self.game_args(), source=LANG[self.source.get()])
         self.root.after(150, self.follow_model_window)
 
     def apply_model(self, model):
@@ -446,18 +452,21 @@ class App:
             ("tiny", "708 MB", "939 MiB", "858 MiB"),
             ("base", "778 MB", "1,015 MiB", "986 MiB"),
             ("small", "1,116 MB", "1,262 MiB", "1,210 MiB"),
+            ("large-v3-turbo · NVIDIA", "2,252 MB", "—", "1,976 MiB²"),
+            ("base.en-q5_1 · Radeon 영어", "690 MB", "—", "—"),
         ]
         for i, row in enumerate(rows):
             for j, value in enumerate(row):
                 ttk.Label(frame, text=value).grid(row=i, column=j, sticky="w", padx=6, pady=4)
         ttk.Label(frame, text="Ryzen 7 5800H · RTX 3070 Laptop 8 GiB · 4.1초 합성 음성 기준\n"
+                  "² Turbo는 게임 음성 19초, Radeon 용량은 공통 런타임 36.9 MB 별도입니다.\n"
                   "RAM은 추론 프로세스 최대 작업 집합입니다.\n"
                   "¹ GPU 전체 메모리의 실행 전 대비 최대 증가량입니다.\n"
                   "게임을 실행한 상태에서 CPU 모드는 여유 RAM 2–3 GiB,\n"
-                  "NVIDIA 모드는 추가 여유 VRAM 1.5–2 GiB부터 시험하세요.\n"
-                  "Radeon 내장 GPU는 시스템 메모리를 공유합니다.\n"
+                  "NVIDIA tiny·base·small은 추가 여유 VRAM 1.5–2 GiB부터 시험하세요.\n"
+                  "Radeon Q5 프로세스 RAM은 977 MiB였고, 내장 GPU는 시스템 메모리를 공유합니다.\n"
                   "Radeon의 모델별 다운로드와 처리 시간은 ‘모델 관리 · PC 테스트’에서 확인하세요.",
-                  justify="left").grid(row=4, column=0, columnspan=4, sticky="w", padx=6, pady=10)
+                  justify="left").grid(row=len(rows), column=0, columnspan=4, sticky="w", padx=6, pady=10)
 
     def start(self):
         source, target = self.source.get(), self.target.get()

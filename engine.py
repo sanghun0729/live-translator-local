@@ -3,7 +3,7 @@ import os
 import sys
 from pathlib import Path
 
-from models import installed, model_dir, requirements
+from models import RADEON_EN, installed, model_dir, requirements
 
 PROFILES = {"일반": "general", "밀리터리 게임": "military"}
 
@@ -85,6 +85,8 @@ class Engine:
         return original, sum(len(seg.tokens) for seg in segments) if count_tokens else 0
 
     def caption(self, samples, source, target):
+        if self.model == RADEON_EN and source != "en":
+            raise ValueError("base.en-q5_1은 영어 음성만 인식합니다.")
         self.warnings = ()
         self.partial = False
         game_enko = self.profile == "military" and (source, target) == ("en", "ko")

@@ -9,7 +9,7 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 
 from benchmark import recommend
-from models import CATALOG, ROOT, SIZES, install, installed, needed, requirements
+from models import CATALOG, ROOT, RADEON_EN, available_models, install, installed, needed, requirements
 
 
 def volume(n):
@@ -53,7 +53,8 @@ def test_one(size, device, threads, cancel, profile="general", game_args=()):
 
 class ModelManager:
     def __init__(self, parent, device, device_label, threads, selected, apply, connect=None, profile="general",
-                 game_args=()):
+                 game_args=(), source="en"):
+        self.sizes = available_models(device, source)
         self.game_args = game_args
         self.profile = profile
         self.win = win = tk.Toplevel(parent)
@@ -73,14 +74,15 @@ class ModelManager:
             row=0, column=0, columnspan=5, sticky="w", pady=(0, 10))
         for col, title in enumerate(("사용할 모델", "형식", "전체 크기", "설치 상태 / 필요 용량", "테스트 결과")):
             ttk.Label(frame, text=title).grid(row=1, column=col, sticky="w", padx=6)
-        keys = requirements(device, SIZES)
+        keys = requirements(device, self.sizes)
         for row, key in enumerate(keys, start=2):
             col = 0
-            if row < 2 + len(SIZES):
-                size = SIZES[row-2]
+            if row < 2 + len(self.sizes):
+                size = self.sizes[row-2]
                 value = tk.BooleanVar(value=size == selected or installed(key))
                 self.checked[size] = value
-                box = ttk.Checkbutton(frame, text=size, variable=value)
+                title = f"{size} (영어 전용)" if size == RADEON_EN else size
+                box = ttk.Checkbutton(frame, text=title, variable=value)
                 self.inputs.append(box)
                 box.grid(row=row, column=col, sticky="w")
                 fmt = "GGML" if device == "vulkan" else "CTranslate2"
@@ -95,7 +97,8 @@ class ModelManager:
                                           ttk.Label(frame, textvariable=self.states[key])), start=1):
                 widget.grid(row=row, column=idx, sticky="w", padx=6, pady=4)
         actions = ttk.Frame(frame)
-        actions.grid(row=8, column=0, columnspan=5, sticky="w", pady=(14, 7))
+        action_row = len(keys) + 2
+        actions.grid(row=action_row, column=0, columnspan=5, sticky="w", pady=(14, 7))
         for label, mode in (("선택 다운로드", "install"), ("선택 모델 테스트", "test")):
             b = ttk.Button(actions, text=label, command=lambda m=mode: self.prepare(m))
             b.pack(side="left", padx=(0, 6))
@@ -104,9 +107,9 @@ class ModelManager:
         self.use.pack(side="left", padx=4)
         self.stop = ttk.Button(actions, text="취소", command=self.cancel.set)
         self.stop.pack(side="left", padx=4)
-        self.message = tk.StringVar(value="테스트는 4.1초 영어 음성의 한국어 번역 시간을 비교합니다.")
+        self.message = tk.StringVar(value="4.1초 영어 음성의 전사 오류와 한국어 자막 처리 시간을 비교합니다.")
         ttk.Label(frame, textvariable=self.message, wraplength=620, justify="left").grid(
-            row=9, column=0, columnspan=5, sticky="w")
+            row=action_row+1, column=0, columnspan=5, sticky="w")
         self.results = {}
         if connect:
             def choose_folder():
@@ -118,7 +121,7 @@ class ModelManager:
                 self.refresh()
                 self.controls(False)
             button = ttk.Button(frame, text="기존 모델 폴더 연결", command=choose_folder)
-            button.grid(row=10, column=0, columnspan=5, sticky="w", pady=(12, 0))
+            button.grid(row=action_row+2, column=0, columnspan=5, sticky="w", pady=(12, 0))
             self.inputs.append(button)
         self.refresh()
         self.controls(False)
@@ -169,7 +172,7 @@ class ModelManager:
         threading.Thread(target=run, daemon=True).start()
 
     def prepare(self, mode):
-        sizes = [s for s in SIZES if self.checked[s].get()]
+        sizes = [s for s in self.sizes if self.checked[s].get()]
         if not sizes:
             self.message.set("모델을 한 개 이상 선택하세요.")
             return
@@ -234,7 +237,7 @@ class ModelManager:
             elif kind == "score":
                 size, result = value
                 self.results[size] = result
-                self.scores[size].set(f"{result['seconds']:.2f}초 · 음성 길이의 {result['ratio']:.0%}")
+                self.scores[size].set(f"{result['seconds']:.2f}초 · 영어 오류 {result['errors']}/{result['words']}단어")
             elif kind == "recommend":
                 self.choice, reason = recommend(self.results)
                 label = f"추천 모델 {self.choice} · " if self.choice else ""

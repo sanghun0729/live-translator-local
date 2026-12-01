@@ -10,10 +10,24 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 CATALOG = json.loads((ROOT / "models.json").read_text(encoding="utf-8-sig"))
 MODELS = Path(os.environ.get("LIVE_TRANSLATOR_MODELS", ROOT / "models"))
-SIZES = ("tiny", "base", "small")
+MULTILINGUAL = ("tiny", "base", "small")
+TURBO = "large-v3-turbo"
+RADEON_EN = "base.en-q5_1"
+SIZES = ("tiny", "base", RADEON_EN, "small", TURBO)
+
+
+def available_models(device, source="en"):
+    if device == "cuda":
+        return (*MULTILINGUAL, TURBO)
+    if device == "vulkan" and source == "en":
+        return ("tiny", "base", RADEON_EN, "small")
+    return MULTILINGUAL
 
 
 def requirements(device, sizes):
+    sizes = list(sizes)
+    if any(size not in available_models(device) for size in sizes):
+        raise ValueError("선택한 장치에서 지원하지 않는 음성 인식 모델입니다.")
     keys = ["ggml-" + size if device == "vulkan" else size for size in sizes]
     if keys:
         keys.append("nllb")

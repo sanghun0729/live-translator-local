@@ -7,6 +7,7 @@ import threading
 import time
 
 from engine import Engine, LANGUAGES, PROFILES, configure
+from models import SIZES, available_models
 from capture.continuous import LIVE_DEFAULTS, SpeechSegmenter, live_settings
 
 _OUTPUT = threading.Lock()
@@ -182,7 +183,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--devices", action="store_true")
     parser.add_argument("--gui-session", action="store_true", help=argparse.SUPPRESS)
-    parser.add_argument("--model", choices=["tiny", "base", "small"], default="tiny")
+    parser.add_argument("--model", choices=SIZES, default="tiny")
     parser.add_argument("--device", choices=["cpu", "cuda", "vulkan"], default="cpu")
     parser.add_argument("--benchmark", action="store_true", help="Measure full captions on bundled speech")
     parser.add_argument("--threads", type=int, choices=[1, 2, 3, 4], default=2)
@@ -216,6 +217,8 @@ def main():
             parser.error("--meter-only requires --gui-session")
         preview(json.loads(args.input), control)
         return
+    if args.model not in available_models(args.device, args.source):
+        parser.error("선택한 장치와 입력 언어에서 이 음성 모델을 사용할 수 없습니다.")
     start = time.monotonic()
     engine = Engine(args.model, args.device, args.threads, profile=args.profile,
                     map_name=args.game_map, map_mode=args.game_mode)

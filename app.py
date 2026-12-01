@@ -10,10 +10,11 @@ from pathlib import Path
 from tkinter import ttk
 
 from engine import LANGUAGES
-from models import ROOT, installed, install
+from models import ROOT, installed, requirements
+from model_manager import ModelManager
 
 PREFS = Path(os.getenv("LOCALAPPDATA", Path.home())) / "LiveTranslatorLocal" / "settings.json"
-DEVICES = {"CPU": "cpu", "NVIDIA GPU": "cuda"}
+DEVICES = {"CPU": "cpu", "NVIDIA GPU": "cuda", "Radeon Vulkan (번역은 CPU)": "vulkan"}
 LANG = {label: key for key, (label, _) in LANGUAGES.items()}
 
 
@@ -59,7 +60,7 @@ class App:
         self.target = field(5, "자막 언어", "target", LANG, "한국어")
         actions = ttk.Frame(pane)
         actions.grid(row=6, column=0, columnspan=3, sticky="w", pady=10)
-        self.download = ttk.Button(actions, text="선택 모델 설치", command=self.install_models)
+        self.download = ttk.Button(actions, text="모델 관리 · PC 테스트", command=self.install_models)
         self.go = ttk.Button(actions, text="자막 시작", command=self.start)
         self.stop_button = ttk.Button(actions, text="중지", command=self.stop)
         for button in (self.download, self.go, self.stop_button):
@@ -109,15 +110,8 @@ class App:
         self.background(refresh)
 
     def install_models(self):
-        model = self.model.get()
-
-        def progress(message):
-            self.events.put((None, {"kind": "status", "message": message}))
-        def download():
-            for key in (model, "nllb"):
-                install(key, progress)
-            progress("모델 설치와 파일 검증을 마쳤습니다.")
-        self.background(download)
+        ModelManager(self.root, DEVICES[self.device.get()], self.device.get(), int(self.threads.get()),
+                     self.model.get(), self.model.set)
 
     def show_overlay(self):
         if self.overlay is not None and self.overlay.winfo_exists():
@@ -139,7 +133,7 @@ class App:
         frame = ttk.Frame(win, padding=16)
         frame.pack()
         rows = [
-            ("Whisper + NLLB", "모델 파일", "CPU 모드 RAM", "GPU 모드 VRAM¹"),
+            ("Whisper + NLLB", "모델 파일", "CPU 모드 RAM", "NVIDIA VRAM¹"),
             ("tiny", "708 MB", "939 MiB", "858 MiB"),
             ("base", "778 MB", "1,015 MiB", "986 MiB"),
             ("small", "1,116 MB", "1,262 MiB", "1,210 MiB"),
@@ -151,7 +145,9 @@ class App:
                   "RAM은 추론 프로세스 최대 작업 집합입니다.\n"
                   "¹ GPU 전체 메모리의 실행 전 대비 최대 증가량입니다.\n"
                   "게임을 실행한 상태에서 CPU 모드는 여유 RAM 2–3 GiB,\n"
-                  "GPU 모드는 추가 여유 VRAM 1.5–2 GiB부터 시험하세요.",
+                  "NVIDIA 모드는 추가 여유 VRAM 1.5–2 GiB부터 시험하세요.\n"
+                  "Radeon 내장 GPU는 시스템 메모리를 공유합니다.\n"
+                  "Radeon의 모델별 다운로드와 처리 시간은 ‘모델 관리 · PC 테스트’에서 확인하세요.",
                   justify="left").grid(row=4, column=0, columnspan=4, sticky="w", padx=6, pady=10)
 
     def start(self):
@@ -163,8 +159,8 @@ class App:
         if source == target:
             self.status.set("서로 다른 입력 언어와 자막 언어를 선택하세요.")
             return
-        if not all(installed(key) for key in (model, "nllb")):
-            self.status.set("먼저 ‘선택 모델 설치’를 눌러 모델을 내려받으세요.")
+        if not all(installed(key) for key in requirements(DEVICES[self.device.get()], [model])):
+            self.status.set("‘모델 관리 · PC 테스트’에서 필요한 모델과 런타임을 설치하세요.")
             return
         cmd = [sys.executable, "-u", "worker.py", "--gui-session", "--model", model, "--device", DEVICES[self.device.get()],
                "--source", LANG[source], "--target", LANG[target], "--threads", self.threads.get(),
@@ -225,7 +221,7 @@ class App:
                 self.input.set(selected if selected in self.options else "")
                 self.status.set("입력 장치를 확인한 뒤 자막을 시작하세요.")
             elif kind == "ready":
-                self.status.set("듣는 중")
+                self.status.set("듣는 중 · " + event["device"])
                 self.show_overlay()
             elif kind == "caption":
                 self.original.set(event["original"])

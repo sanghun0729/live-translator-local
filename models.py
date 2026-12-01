@@ -10,6 +10,16 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 CATALOG = json.loads((ROOT / "models.json").read_text(encoding="utf-8-sig"))
 MODELS = ROOT / "models"
+SIZES = ("tiny", "base", "small")
+
+
+def requirements(device, sizes):
+    keys = ["ggml-" + size if device == "vulkan" else size for size in sizes]
+    if keys:
+        keys.append("nllb")
+        if device == "vulkan":
+            keys.append("vulkan-runtime")
+    return list(dict.fromkeys(keys))
 
 
 def model_dir(key):
@@ -28,24 +38,43 @@ def digest(entry):
     return hashlib.sha1(f"blob {entry['bytes']}\0".encode())
 
 
-def install(key, notify=print):
+def needed(key, verify=False):
+    missing = {}
+    for name, entry in CATALOG[key]["files"].items():
+        path = model_dir(key) / name
+        if path.is_file() and path.stat().st_size == entry["bytes"]:
+            if not verify:
+                continue
+            with path.open("rb") as src:
+                if hashlib.file_digest(src, lambda: digest(entry)).hexdigest() == entry["digest"]:
+                    continue
+        missing[name] = entry["bytes"]
+    return missing
+
+
+def install(key, notify=print, *, files=None, cancelled=lambda: False):
     spec = CATALOG[key]
     folder = model_dir(key)
     folder.mkdir(parents=True, exist_ok=True)
-    for name, entry in spec["files"].items():
+    for name in needed(key, verify=True) if files is None else files:
+        if cancelled():
+            raise InterruptedError("취소했습니다.")
+        entry = spec["files"][name]
         target = folder / name
         notify(f"{key} · {name} ({entry['bytes'] / 1e6:.1f} MB)")
         if target.is_file() and target.stat().st_size == entry["bytes"]:
             with target.open("rb") as src:
                 if hashlib.file_digest(src, lambda: digest(entry)).hexdigest() == entry["digest"]:
                     continue
-        url = f"https://huggingface.co/{spec['repo']}/resolve/{spec['revision']}/{name}"
+        url = spec.get("url") or f"https://huggingface.co/{spec['repo']}/resolve/{spec['revision']}/{name}"
         h = digest(entry)
         fd, tmp = tempfile.mkstemp(dir=folder, suffix=".part")
         try:
             with os.fdopen(fd, "wb") as output, urllib.request.urlopen(url, timeout=90) as src:
                 received = 0
                 while block := src.read(1024 * 1024):
+                    if cancelled():
+                        raise InterruptedError("취소했습니다.")
                     h.update(block)
                     output.write(block)
                     received += len(block)

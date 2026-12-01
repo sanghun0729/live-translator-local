@@ -102,5 +102,45 @@
         "digest": "1f831354dfc504f6b866ad05aa8efd94919badf9"
       }
     }
+  },
+  "ggml-tiny": {
+    "repo": "ggerganov/whisper.cpp",
+    "revision": "5359861c739e955e79d9a303bcbc70fb988958b1",
+    "files": {
+      "ggml-tiny.bin": {
+        "bytes": 77691713,
+        "digest": "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21"
+      }
+    }
+  },
+  "ggml-base": {
+    "repo": "ggerganov/whisper.cpp",
+    "revision": "5359861c739e955e79d9a303bcbc70fb988958b1",
+    "files": {
+      "ggml-base.bin": {
+        "bytes": 147951465,
+        "digest": "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe"
+      }
+    }
+  },
+  "ggml-small": {
+    "repo": "ggerganov/whisper.cpp",
+    "revision": "5359861c739e955e79d9a303bcbc70fb988958b1",
+    "files": {
+      "ggml-small.bin": {
+        "bytes": 487601967,
+        "digest": "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b"
+      }
+    }
+  },
+  "vulkan-runtime": {
+    "revision": "1.9.1",
+    "url": "https://api.nuget.org/v3-flatcontainer/whisper.net.runtime.vulkan/1.9.1/whisper.net.runtime.vulkan.1.9.1.nupkg",
+    "files": {
+      "runtime.nupkg": {
+        "bytes": 36867136,
+        "digest": "25fbea771d8aaffc4588a1d6aa1345a7bbc74912a8ada895d1695bbacfc1135a"
+      }
+    }
   }
 }

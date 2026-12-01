@@ -1,18 +1,32 @@
 # Live Translator Local
 
-Windows 게임 PC에서 스피커나 마이크 소리를 받아 원문과 번역 자막을 표시한다. 음성 인식은 faster-whisper, 번역은 NLLB-200 distilled 600M INT8 모델을 사용한다. 모델 설치 후에는 네트워크 연결 없이 실행할 수 있다. 영어·한국어·일본어·중국어(간체)에서 입력과 출력 언어를 각각 선택한다. 기본 방향은 영어 → 한국어다.
+Windows 게임 PC에서 스피커나 마이크 소리를 받아 원문과 번역 자막을 표시한다. CPU와 NVIDIA의 음성 인식은 faster-whisper, Radeon은 whisper.cpp Vulkan, 번역은 NLLB-200 distilled 600M INT8 모델을 사용한다. 모델 설치 후에는 네트워크 연결 없이 실행할 수 있다. 영어·한국어·일본어·중국어(간체)에서 입력과 출력 언어를 각각 선택한다. 기본 방향은 영어 → 한국어다.
 
 ## 실행
 
 1. Windows 10/11 x64에 Python 3.12 x64와 Python Launcher를 설치한다. [Python Windows 배포판](https://www.python.org/downloads/windows/)
-2. 폴더 안의 **START.cmd**를 실행한다. 첫 실행은 전용 가상환경에 패키지를 설치한다. NVIDIA GPU를 사용할 때는 **INSTALL-GPU.cmd**도 한 번 실행한다. 이 명령은 프로젝트 가상환경에 CUDA 12용 cuBLAS·cuDNN 9 라이브러리를 설치한다. 호환 NVIDIA 드라이버가 필요하다. GPU 모드는 `int8_float16`을 지원하는 장치를 사용한다. [faster-whisper GPU 실행 조건](https://github.com/SYSTRAN/faster-whisper#gpu)
+2. 폴더 안의 **START.cmd**를 실행한다. 첫 실행은 전용 가상환경에 패키지를 설치한다. NVIDIA GPU를 사용할 때는 **INSTALL-GPU.cmd**도 한 번 실행한다. 이 명령은 프로젝트 가상환경에 CUDA 12용 cuBLAS·cuDNN 9 라이브러리를 설치한다. 호환 NVIDIA 드라이버가 필요하다. NVIDIA 모드는 `int8_float16`을 지원하는 장치를 사용한다. [faster-whisper GPU 실행 조건](https://github.com/SYSTRAN/faster-whisper#gpu)
 3. **음성 입력**에서 게임 소리가 나오는 출력 장치의 **스피커 소리** 항목을 고른다. 내 목소리를 번역할 때는 마이크를 고른다. 디스코드와 게임을 다른 출력으로 보내는 PC라면 게임 쪽 출력만 고를 수 있다.
-4. 첫 시험은 **CPU / tiny / 2스레드**로 시작한다. **선택 모델 설치**를 눌러 음성 모델과 공통 번역 모델을 받는다. 다른 음성 모델을 추가할 때 기존 공통 모델은 파일 검증 후 재사용한다.
+4. 첫 시험은 **CPU / tiny / 2스레드**로 시작한다. **모델 관리 · PC 테스트**를 열고 원하는 모델에 체크한다. **선택 다운로드**는 설치만 진행하고 **선택 모델 테스트**는 설치가 끝난 모델을 차례로 측정한다.
 5. **자막 시작**을 누르면 음성이 끝난 뒤 별도의 항상 위 자막 창에 번역이 뜬다. 창을 원하는 위치로 옮길 수 있다. 게임이 자막을 가리면 테두리 없는 창 모드를 사용한다. 본창에는 원문, 발화 종료 후 지연, 처리 지연으로 건너뛴 발화 수가 표시된다. **중지**하면 캡처와 추론 프로세스가 종료되고 모델 메모리가 반환된다.
 
 모델은 프로젝트의 `models/`에 저장한다. 다운로드 파일은 고정 리비전의 파일 크기와 해시를 검증한 뒤 교체한다. 선택한 장치·언어·연산 설정은 `%LOCALAPPDATA%\LiveTranslatorLocal\settings.json`에 저장한다. 음성과 자막은 메모리에서 처리한다.
 
-## 모델별 사양과 실제 처리 시간
+## 모델 선택과 PC 테스트
+
+- 모델 창은 현재 선택한 연산 장치에 맞는 tiny·base·small, 공통 NLLB, 필요한 런타임의 전체 크기와 설치 상태를 표시한다. 다운로드 또는 테스트를 누르면 기존 파일의 해시를 검사하고, 빠졌거나 손상된 파일만 항목별 예상 전송량과 합계로 보여 준다. **예**를 선택하면 받는다. 모두 설치된 경우에는 오프라인에서 바로 테스트한다.
+- 테스트는 마이크 입력 없이 앱에 포함한 4.11초 영어 합성 음성을 한국어로 번역한다. 현재 장치와 스레드 수로 후보를 하나씩 로드하고 예열 1회 후 3회 측정의 중앙값을 표시한다. 전사나 번역이 실패한 후보는 추천에서 제외한다. **취소**로 중단할 수 있다.
+- 게임용 기본 추천 기준은 음성 길이의 절반(이 샘플에서 약 2.05초) 안에 끝난 후보 중 가장 큰 모델이다. 목표를 넘으면 실시간 처리가 가능한 가장 빠른 후보를 제시한다. 전부 음성 길이 이상이면 추천을 보류한다. **추천 모델 적용**을 눌러야 본창의 모델이 바뀐다. 게임 실행 중 테스트하면 그때의 자원 경합이 번역 시간에 반영된다. 게임의 FPS는 별도로 측정해야 한다.
+
+### Radeon에서 사용
+
+**Radeon Vulkan (번역은 CPU)**을 선택한다. whisper.cpp가 Vulkan에서 열 수 있는 AMD 그래픽 장치를 열거해 외장 Radeon을 우선 선택한다. Windows x64, Vulkan을 지원하는 AMD 드라이버, Visual C++ x64 런타임이 필요하다. 음성 인식 모델은 작업 중 한 번 로드하며 NLLB 번역은 설정한 CPU 스레드로 처리한다. GPU 초기화에 실패하면 앱이 원인을 표시한다. [whisper.cpp Vulkan 지원](https://github.com/ggml-org/whisper.cpp#vulkan-gpu-support)
+
+Vulkan용 GGML 모델 파일은 tiny **77.7 MB**, base **148.0 MB**, small **487.6 MB**다. Vulkan 런타임은 첫 다운로드 **36.9 MB**, 실행 시 Windows DLL 압축 해제에 약 **60 MB**가 더 필요하다. NLLB 약 **630 MB**는 CPU·NVIDIA·Radeon 간에 공유한다. 처음부터 Radeon tiny를 선택하면 총 다운로드는 약 **744.6 MB**, NLLB가 설치되어 있으면 약 **114.6 MB**다. [GGML 모델](https://huggingface.co/ggerganov/whisper.cpp) · [Windows Vulkan 런타임 1.9.1](https://www.nuget.org/packages/Whisper.net.Runtime.Vulkan/1.9.1)
+
+Ryzen 7 5800H 노트북에서 공식 GGML tiny 파일을 설치하고 AMD Radeon 내장 GPU를 선택해 확인했다. 4.11초 샘플을 영어에서 한국어로 번역한 중앙값은 **0.71초**였다. 같은 PC에서 CPU 2스레드로 tiny·base·small을 비교했을 때 중앙값은 각각 **1.09초·1.48초·3.25초**로, 앱은 base를 추천했다. Radeon 측정에는 tiny만 포함했다.
+
+## CPU와 NVIDIA 모델별 사양 및 실제 처리 시간
 
 아래는 **음성 인식 모델 하나와 공통 번역 모델을 함께 실행**한 수치다. 디스크는 모델 파일 합계이며 1 MB는 1,000,000바이트다. RAM과 VRAM은 MiB 단위다.
 
@@ -42,6 +56,7 @@ Windows 게임 PC에서 스피커나 마이크 소리를 받아 원문과 번역
 .\.venv\Scripts\python models.py tiny nllb
 .\.venv\Scripts\python -m unittest discover -s tests -v
 .\.venv\Scripts\python worker.py --devices
+.\.venv\Scripts\python worker.py --benchmark --device vulkan --model tiny --threads 2
 .\.venv\Scripts\python worker.py --file "sample.wav" --device cpu --model tiny --threads 2 --source en --target ko
 .\.venv\Scripts\python worker.py --file "sample.wav" --device cuda --model tiny --source ko --target en
 ```

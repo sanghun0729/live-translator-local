@@ -85,7 +85,7 @@ def listen(engine, selection, source, target):
         segmenter = SpeechSegmenter(rate, ContinuousSettings(silence_seconds=.5, max_seconds=8))
         divisor = math.gcd(rate, 16000)
         stream.start()
-        emit("ready")
+        emit("ready", device=engine.device_name)
         while True:
             if not errors.empty():
                 raise RuntimeError(errors.get())
@@ -112,7 +112,8 @@ def main():
     parser.add_argument("--devices", action="store_true")
     parser.add_argument("--gui-session", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--model", choices=["tiny", "base", "small"], default="tiny")
-    parser.add_argument("--device", choices=["cpu", "cuda"], default="cpu")
+    parser.add_argument("--device", choices=["cpu", "cuda", "vulkan"], default="cpu")
+    parser.add_argument("--benchmark", action="store_true", help="Measure full captions on bundled speech")
     parser.add_argument("--threads", type=int, choices=[1, 2, 3, 4], default=2)
     parser.add_argument("--source", choices=LANGUAGES, default="en")
     parser.add_argument("--target", choices=LANGUAGES, default="ko")
@@ -131,7 +132,10 @@ def main():
         threading.Thread(target=watch_gui, args=(handle,), daemon=True).start()
     start = time.monotonic()
     engine = Engine(args.model, args.device, args.threads)
-    if args.file:
+    if args.benchmark:
+        from benchmark import measure
+        emit("benchmark", model=args.model, **measure(engine))
+    elif args.file:
         ready = time.monotonic()
         caption = engine.caption(args.file, args.source, args.target)
         emit("file", caption=caption, load=round(ready-start, 2), seconds=round(time.monotonic()-ready, 2))

@@ -3,7 +3,7 @@ import os
 import sys
 from pathlib import Path
 
-from models import installed, model_dir
+from models import installed, model_dir, requirements
 
 LANGUAGES = {
     "en": ("영어", "eng_Latn"), "ko": ("한국어", "kor_Hang"),
@@ -37,7 +37,7 @@ def gpu_libraries():
 class Engine:
     def __init__(self, model, device, threads):
         configure(threads)
-        for key in (model, "nllb"):
+        for key in requirements(device, [model]):
             if not installed(key):
                 raise ValueError(f"{key} 모델 파일이 필요합니다. 모델 설치를 실행하세요.")
         self.dll_handles = gpu_libraries() if device == "cuda" and sys.platform == "win32" else []
@@ -45,22 +45,33 @@ class Engine:
         import sentencepiece
         from faster_whisper import WhisperModel
 
-        precision = "int8" if device == "cpu" else "int8_float16"
-        if precision not in ctranslate2.get_supported_compute_types(device):
+        mt_device = "cpu" if device == "vulkan" else device
+        precision = "int8" if mt_device == "cpu" else "int8_float16"
+        if precision not in ctranslate2.get_supported_compute_types(mt_device):
             raise RuntimeError(f"선택 장치에서 {precision} 연산을 지원하지 않습니다. CPU를 선택하거나 드라이버를 확인하세요.")
-        self.asr = WhisperModel(str(model_dir(model)), device=device, compute_type=precision,
-                                cpu_threads=threads, num_workers=1, local_files_only=True)
+        self.radeon = device == "vulkan"
+        if self.radeon:
+            from vulkan_asr import RadeonWhisper
+            self.asr = RadeonWhisper(model, threads)
+            self.device_name = self.asr.device_name
+        else:
+            self.asr = WhisperModel(str(model_dir(model)), device=device, compute_type=precision,
+                                    cpu_threads=threads, num_workers=1, local_files_only=True)
+            self.device_name = device.upper()
         path = model_dir("nllb")
         self.tokenizer = sentencepiece.SentencePieceProcessor(model_file=str(path / "sentencepiece.bpe.model"))
-        self.mt = ctranslate2.Translator(str(path), device=device, compute_type=precision,
+        self.mt = ctranslate2.Translator(str(path), device=mt_device, compute_type=precision,
                                         inter_threads=1, intra_threads=threads)
 
     def caption(self, samples, source, target):
-        segments, _ = self.asr.transcribe(samples, language=source, beam_size=1, best_of=1,
-                                          temperature=0, condition_on_previous_text=False,
-                                          without_timestamps=True, vad_filter=True,
-                                          vad_parameters={"min_speech_duration_ms": 160})
-        original = " ".join(seg.text.strip() for seg in segments).strip()
+        if self.radeon:
+            original = self.asr.recognize(samples, source)
+        else:
+            segments, _ = self.asr.transcribe(samples, language=source, beam_size=1, best_of=1,
+                                              temperature=0, condition_on_previous_text=False,
+                                              without_timestamps=True, vad_filter=True,
+                                              vad_parameters={"min_speech_duration_ms": 160})
+            original = " ".join(seg.text.strip() for seg in segments).strip()
         if not original:
             return None
         source_code = LANGUAGES[source][1]

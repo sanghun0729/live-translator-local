@@ -1,0 +1,235 @@
+"""Selective installs and reproducible per-PC model comparisons for the selected device."""
+import json
+import queue
+import subprocess
+import sys
+import threading
+import time
+import tkinter as tk
+from tkinter import messagebox, ttk
+
+from benchmark import recommend
+from models import CATALOG, ROOT, SIZES, install, installed, needed, requirements
+
+
+def volume(n):
+    if 0 < n < 100_000:
+        return f"{max(1, (n+999)//1000)} KB"
+    return f"{n / 1e6:,.1f} MB"
+
+
+def approval_text(plan):
+    lines = [f"{key}    {volume(sum(files.values()))}" for key, files in plan.items() if files]
+    total = sum(sum(files.values()) for files in plan.values())
+    return "\n".join(lines) + f"\n\n예상 다운로드 합계  {volume(total)}\n다운로드를 진행할까요?"
+
+
+def test_one(size, device, threads, cancel):
+    cmd = [sys.executable, "-u", "worker.py", "--gui-session", "--benchmark", "--model", size,
+           "--device", device, "--threads", str(threads)]
+    flags = subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS
+    with subprocess.Popen(cmd, cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE, creationflags=flags) as proc:
+        deadline = time.monotonic() + 300
+        try:
+            while proc.poll() is None:
+                if cancel.wait(.12):
+                    raise InterruptedError("테스트를 취소했습니다.")
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("테스트 시간 제한(5분)을 넘었습니다.")
+            output = proc.stdout.read()
+            if not output:
+                raise RuntimeError(f"테스트 작업 종료 (코드 {proc.returncode}). 드라이버와 메모리를 확인하세요.")
+            event = json.loads(output)
+            if proc.returncode or event.get("kind") != "benchmark":
+                raise RuntimeError(event.get("message", "측정 결과가 없습니다."))
+            return event
+        finally:
+            proc.stdin.close()
+            try:
+                proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+
+
+class ModelManager:
+    def __init__(self, parent, device, device_label, threads, selected, apply):
+        self.win = win = tk.Toplevel(parent)
+        win.title("모델 관리 및 PC 테스트")
+        win.transient(parent)
+        win.grab_set()
+        self.device, self.threads, self.apply = device, threads, apply
+        self.events = queue.SimpleQueue()
+        self.cancel = threading.Event()
+        self.busy = False
+        self.close_pending = False
+        self.choice = None
+        self.checked, self.states, self.scores, self.inputs = {}, {}, {}, []
+        frame = ttk.Frame(win, padding=16)
+        frame.pack(fill="both", expand=True)
+        ttk.Label(frame, text=f"{device_label}  ·  CPU {threads}스레드", font=("Malgun Gothic", 12, "bold")).grid(
+            row=0, column=0, columnspan=5, sticky="w", pady=(0, 10))
+        for col, title in enumerate(("사용할 모델", "형식", "전체 크기", "설치 상태 / 필요 용량", "테스트 결과")):
+            ttk.Label(frame, text=title).grid(row=1, column=col, sticky="w", padx=6)
+        keys = requirements(device, SIZES)
+        for row, key in enumerate(keys, start=2):
+            col = 0
+            if row < 2 + len(SIZES):
+                size = SIZES[row-2]
+                value = tk.BooleanVar(value=size == selected or installed(key))
+                self.checked[size] = value
+                box = ttk.Checkbutton(frame, text=size, variable=value)
+                self.inputs.append(box)
+                box.grid(row=row, column=col, sticky="w")
+                fmt = "GGML" if device == "vulkan" else "CTranslate2"
+                label = self.scores[size] = tk.StringVar(value="—")
+                ttk.Label(frame, textvariable=label, wraplength=240).grid(row=row, column=4, sticky="w", padx=6)
+            else:
+                fmt = "공통 필수"
+                ttk.Label(frame, text="NLLB 번역" if key == "nllb" else "Vulkan 런타임").grid(row=row, column=0, sticky="w")
+            total = sum(f["bytes"] for f in CATALOG[key]["files"].values())
+            self.states[key] = tk.StringVar()
+            for idx, widget in enumerate((ttk.Label(frame, text=fmt), ttk.Label(frame, text=volume(total)),
+                                          ttk.Label(frame, textvariable=self.states[key])), start=1):
+                widget.grid(row=row, column=idx, sticky="w", padx=6, pady=4)
+        actions = ttk.Frame(frame)
+        actions.grid(row=8, column=0, columnspan=5, sticky="w", pady=(14, 7))
+        for label, mode in (("선택 다운로드", "install"), ("선택 모델 테스트", "test")):
+            b = ttk.Button(actions, text=label, command=lambda m=mode: self.prepare(m))
+            b.pack(side="left", padx=(0, 6))
+            self.inputs.append(b)
+        self.use = ttk.Button(actions, text="추천 모델 적용", command=self.use_choice)
+        self.use.pack(side="left", padx=4)
+        self.stop = ttk.Button(actions, text="취소", command=self.cancel.set)
+        self.stop.pack(side="left", padx=4)
+        self.message = tk.StringVar(value="테스트는 4.1초 영어 음성의 한국어 번역 시간을 비교합니다.")
+        ttk.Label(frame, textvariable=self.message, wraplength=620, justify="left").grid(
+            row=9, column=0, columnspan=5, sticky="w")
+        self.results = {}
+        self.refresh()
+        self.controls(False)
+        win.protocol("WM_DELETE_WINDOW", self.close)
+        self.timer = win.after(80, self.poll)
+        win.bind("<Destroy>", self.destroyed)
+
+    def destroyed(self, event):
+        if event.widget is self.win:
+            self.cancel.set()
+            self.win.after_cancel(self.timer)
+
+    def refresh(self):
+        for key, status in self.states.items():
+            missing = needed(key)
+            if not missing:
+                status.set("설치됨")
+            else:
+                label = "일부 설치" if len(missing) < len(CATALOG[key]["files"]) else "미설치"
+                status.set(f"{label} · {volume(sum(missing.values()))} 필요")
+
+    def controls(self, busy):
+        self.busy = busy
+        for widget in self.inputs:
+            widget.configure(state="disabled" if busy else "normal")
+        self.stop.configure(state="normal" if busy else "disabled")
+        self.use.configure(state="normal" if not busy and self.choice else "disabled")
+
+    def close(self):
+        self.cancel.set()
+        if self.busy:
+            self.message.set("진행 중인 작업을 취소하는 중…")
+            self.close_pending = True
+        else:
+            self.win.destroy()
+
+    def use_choice(self):
+        if self.choice:
+            self.apply(self.choice)
+            self.win.destroy()
+
+    def background(self, fn):
+        def run():
+            try:
+                fn()
+            except Exception as exc:
+                self.events.put(("done", str(exc)))
+        threading.Thread(target=run, daemon=True).start()
+
+    def prepare(self, mode):
+        sizes = [s for s in SIZES if self.checked[s].get()]
+        if not sizes:
+            self.message.set("모델을 한 개 이상 선택하세요.")
+            return
+        self.cancel.clear()
+        self.choice = None
+        self.results = {}
+        for score in self.scores.values():
+            score.set("—")
+        self.controls(True)
+        self.message.set("설치된 파일을 검증하고 필요한 다운로드 용량을 계산하는 중…")
+
+        def plan():
+            files = {}
+            for key in requirements(self.device, sizes):
+                if self.cancel.is_set():
+                    raise InterruptedError("취소했습니다.")
+                files[key] = needed(key, verify=True)
+            self.events.put(("plan", (mode, sizes, files)))
+        self.background(plan)
+
+    def execute(self, mode, sizes, plan):
+        def status(message):
+            self.events.put(("status", message))
+
+        def run():
+            for key, files in plan.items():
+                if files:
+                    install(key, status, files=files, cancelled=self.cancel.is_set)
+            if mode == "test":
+                for size in sizes:
+                    if self.cancel.is_set():
+                        raise InterruptedError("테스트를 취소했습니다.")
+                    status(f"{size} 모델 로딩 · 예열 1회, 측정 3회 진행 중…")
+                    try:
+                        result = test_one(size, self.device, self.threads, self.cancel)
+                    except InterruptedError:
+                        raise
+                    except Exception as exc:
+                        self.events.put(("failed", (size, str(exc))))
+                    else:
+                        self.events.put(("score", (size, result)))
+                self.events.put(("recommend", None))
+            else:
+                self.events.put(("done", "선택한 모델과 공통 파일이 설치되었습니다."))
+        self.background(run)
+
+    def poll(self):
+        while not self.events.empty():
+            kind, value = self.events.get()
+            if kind == "plan":
+                mode, sizes, plan = value
+                if self.cancel.is_set() or (any(plan.values()) and not messagebox.askyesno(
+                        "다운로드 확인", approval_text(plan), parent=self.win, default="no")):
+                    self.events.put(("done", "취소했습니다."))
+                else:
+                    self.execute(mode, sizes, plan)
+            elif kind == "status":
+                self.message.set(value)
+            elif kind == "failed":
+                size, reason = value
+                self.scores[size].set(f"실패 · {reason}")
+            elif kind == "score":
+                size, result = value
+                self.results[size] = result
+                self.scores[size].set(f"{result['seconds']:.2f}초 · 음성 길이의 {result['ratio']:.0%}")
+            elif kind == "recommend":
+                self.choice, reason = recommend(self.results)
+                label = f"추천 모델 {self.choice} · " if self.choice else ""
+                device = next((r.get("device") for r in self.results.values()), None)
+                self.events.put(("done", label + reason + (f" · {device}" if device else "")))
+            elif kind == "done":
+                self.message.set(value)
+                self.refresh()
+                self.controls(False)
+                if self.close_pending:
+                    self.win.destroy()
+                    return
+        self.timer = self.win.after(80, self.poll)

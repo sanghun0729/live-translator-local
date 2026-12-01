@@ -8,6 +8,40 @@ from math import ceil
 
 
 # server/squad_terms.py
+HAT_SOURCE = re.compile(r'\bhats?\b|\bheavy\s+(?:AT|anti[ -]tank)\b|\bH[. ]+A[. ]+T\b\.?', re.I)
+
+HAT_OUTPUT = re.compile(r'(?<![A-Za-z0-9_])hat(?![A-Za-z0-9_])', re.I)
+
+HAT_CAP = re.compile(r'(?<![가-힣])모자(?P<suffix>들의|들을|들은|들이|에게|에서|으로|처럼|입니다|였다|였고|라고|도|만|의|은|는|이|가|을|를|에|로|와|과|들)?(?=$|[^가-힣])')
+
+def correct_hat_translation(text, english):
+    """Only a source-backed HAT can repair the literal Korean hat noun."""
+    count = len(list(HAT_SOURCE.finditer(english)))
+    if not count:
+        return text, []
+    changes = []
+
+    def normalize(match):
+        if match[0] != 'HAT':
+            changes.append({'from': match[0], 'to': 'HAT', 'term': 'HAT'})
+        return 'HAT'
+
+    text = HAT_SOURCE.sub(normalize, HAT_OUTPUT.sub(normalize, text))
+    remaining = max(0, count - len(HAT_OUTPUT.findall(text)))
+    particles = {'는': '은', '가': '이', '를': '을', '와': '과', '로': '으로'}
+
+    def replace(match):
+        nonlocal remaining
+        if not remaining:
+            return match[0]
+        suffix = match['suffix'] or ''
+        replacement = 'HAT' + particles.get(suffix, suffix)
+        remaining -= 1
+        changes.append({'from': match[0], 'to': replacement, 'term': 'HAT'})
+        return replacement
+
+    return HAT_CAP.sub(replace, text), changes
+
 UNITS = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split()
 
 TENS = "twenty thirty forty fifty sixty seventy eighty ninety".split()
@@ -116,6 +150,8 @@ ACK_ONLY = re.compile(r'\s*' + ACK + r'[.!?,\s]*', re.I)
 
 ACK_QUESTION = re.compile(r'\s*do\s+you\s+copy(?:\s+that)?[.?\s]*', re.I)
 
+MARKER = re.compile(r'ZXQ[A-Z]+Z', re.I)
+
 PARTICLE = re.compile(r'(?:으로|은|는|이|가|을|를|과|와|로)(?=$|[^가-힣])')
 
 PARTICLE_PAIRS = (('은', '는'), ('이', '가'), ('을', '를'), ('과', '와'), ('으로', '로'))
@@ -161,6 +197,30 @@ def acknowledgement(text):
                 caption += ' ' + ', '.join(calls[question + 1:]) + '?'
             return caption
     return '확인.' if ACK_ONLY.fullmatch(text) else None
+
+def restore_radio_terms(text, protected):
+    if not protected:
+        return text
+    expected = Counter(term.token for term in protected)
+    if Counter(m[0].upper() for m in MARKER.finditer(text)) != expected:
+        raise ValueError('Radio term markers were lost, duplicated or invented')
+    terms = {term.token: term for term in protected}
+
+    def replace(match):
+        term = terms[match['token'].upper()]
+        particle = match['particle'] or ''
+        if term.consonant is not None:
+            for consonant, vowel in PARTICLE_PAIRS:
+                if particle in (consonant, vowel):
+                    particle = consonant if term.consonant else vowel
+                    break
+        return term.target + particle
+
+    pattern = re.compile(r'(?P<token>ZXQ[A-Z]+Z)(?P<particle>' + PARTICLE.pattern + r')?', re.I)
+    result = pattern.sub(replace, text)
+    if re.search(r'ZXQ', result, re.I):
+        raise ValueError('Malformed radio term marker')
+    return result
 
 SQUAD_OWNERS = {
     'my': ('내', '제', '나의'), 'our': ('우리', '저희'),
@@ -213,8 +273,69 @@ def swapped_vehicle_counts(english, korean):
             and sorted(n for _, n in source) == sorted(n for _, n in target)
             and dict(source) != dict(target))
 
+CARDINAL_OPPOSITES = {'north': '남', 'south': '북', 'east': '서', 'west': '동'}
+
+LOCATION_NOUNS = {'truck': '트럭', 'bus': '버스', 'bridge': '다리|교량', 'road': '길|도로',
+                  'tank': '탱크|전차', 'helicopter': '헬기|헬리콥터'}
+
+LOCATION_NOUN = '|'.join(LOCATION_NOUNS)
+
+RELATIVE_LOCATION = re.compile(
+    rf'(?:the |a )?({LOCATION_NOUN}) is (north|south|east|west) of (?:the |a )?({LOCATION_NOUN})[.!]?', re.I)
+
+def reversed_location(english, korean):
+    # Check only a complete affirmative report with the same subject and landmark.
+    report = RELATIVE_LOCATION.fullmatch(english.strip())
+    if not report:
+        return False
+    subject, direction, landmark = (word.lower() for word in report.groups())
+    opposite = CARDINAL_OPPOSITES[direction]
+    return bool(re.fullmatch(
+        rf'\s*(?:그\s*)?(?:{LOCATION_NOUNS[subject]})(?:은|는|이|가)\s*(?:그\s*)?'
+        rf'(?:{LOCATION_NOUNS[landmark]})(?:의)?\s*{opposite}(?:쪽|측|편)'
+        r'(?:에\s*있(?:어(?:요)?|습니다|다)|입니다|이야|이다)?[.!]?\s*', korean))
+
+ACCESS_EN = re.compile(r'(?:the )?(road|bridge) is (not )?(open|closed)', re.I)
+
+ACCESS_KO = re.compile(
+    r'(도로|길|다리|교량)(?:은|는|이|가)\s*(열려|닫혀)\s*'
+    r'(있지\s*않(?:아(?:요)?|다|습니다)|있(?:어(?:요)?|다|습니다))')
+
+def swapped_access_states(english, korean):
+    # A free translation or a missing clause is not enough to establish a swap.
+    # Accept just two affirmative/negative statements about different places.
+    if 'bridge' not in english.lower() or 'road' not in english.lower():
+        return False
+    source = [ACCESS_EN.fullmatch(clause.strip()) for clause in re.split(r'[.;]', english.strip().rstrip('.'))]
+    target = [ACCESS_KO.fullmatch(clause.strip()) for clause in re.split(r'[.;]', korean.strip().rstrip('.'))]
+    if len(source) != 2 or len(target) != 2 or not all(source + target):
+        return False
+    expected = {m[1].lower(): (m[3].lower() == 'open') != bool(m[2]) for m in source}
+    place = {'도로': 'road', '길': 'road', '다리': 'bridge', '교량': 'bridge'}
+    observed = {place[m[1]]: (m[2] == '열려') != m[3].startswith('있지') for m in target}
+    return (expected.keys() == observed.keys() and len(set(expected.values())) == 2
+            and all(expected[k] != observed[k] for k in expected))
+
+
+# server/squad_objectives.py
+_OBJECTIVE_ENDINGS = {
+    "hilltop": True, "dam": True, "farm": True, "market": True, "station": True,
+    "airfield": False, "apartments": False, "bridge": False, "bunker": False,
+    "factory": False, "homestead": False, "mosque": False, "park": False,
+    "plant": False, "warehouse": False, "yard": False,
+}
+
+def objective_consonant(name):
+    return _OBJECTIVE_ENDINGS.get(name.rsplit(maxsplit=1)[-1].casefold())
+
 
 # server/speech_filter.py
+MAX_SPEECH_WORDS_PER_SECOND = 6
+
+SPEECH_WORD_COUNT_GRACE = 8
+
+MIN_SPEECH_WORD_COUNT = 12
+
 MIN_REPETITIVE_WORDS = 10
 
 MIN_REPEATED_WORD_COUNT = 8
@@ -224,6 +345,14 @@ MIN_PHRASE_REPETITIONS = 5
 CHARACTER_LOOP = re.compile(r"([a-z가-힣]{1,4})\1{11,}", re.I)
 
 MIN_LOOP_CHARACTERS = 48
+
+def exceeds_speech_word_limit(text, audio_seconds):
+    word_count = len(re.findall(r"\b[\w]+(?:['’][\w]+)*\b", text, re.UNICODE))
+    allowed_words = max(
+        MIN_SPEECH_WORD_COUNT,
+        ceil(audio_seconds * MAX_SPEECH_WORDS_PER_SECOND) + SPEECH_WORD_COUNT_GRACE,
+    )
+    return word_count > allowed_words
 
 def repetitive_speech(text):
     words = re.findall(r"[\w]+(?:['’][\w]+)*", text.casefold(), re.UNICODE)
@@ -252,6 +381,23 @@ def repetitive_speech(text):
                 return True
     return False
 
+def repeated_tail_prefix(text):
+    """Find a substantial prefix before a long, single-word English ASR loop."""
+    # A non-English word after the loop is still part of the utterance.
+    words = list(re.finditer(r"[^\W_]+(?:['’][^\W_]+)*", text))
+    if len(words) < MIN_REPEATED_WORD_COUNT + 5:
+        return None
+    start = len(words) - 1
+    last = words[-1][0].casefold()
+    if not last.isascii():
+        return None
+    while start and words[start - 1][0].casefold() == last:
+        start -= 1
+    if len(words) - start < MIN_REPEATED_WORD_COUNT or len({w[0].casefold() for w in words[:start]}) < 5:
+        return None
+    prefix = text[:words[start].start()].strip(' ,;:')
+    return prefix if not repetitive_speech(prefix) else None
+
 def english_caption_filter(text):
     """Only discard a whole non-verbal cue or an isolated subtitle credit."""
     if not any(char.isalnum() for char in text):
@@ -277,6 +423,24 @@ CAPTION_AMOUNT = re.compile(
     r'(?<![\w.,])(?P<symbol>\$[ \t]*)?(?P<number>(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)'
     r'(?!\d|[.,]\d)(?P<scale>[ \t]*[만천kK])?(?P<unit>[ \t]*(?:달러|USD))?'
     r'(?P<particle>' + PARTICLE.pattern + r')?')
+
+KO_NEGATIVE = re.compile(r"지(?:는|도)?\s*(?:마|못|않)|안\s*(?:돼|되|됩|된|된다)|"
+                         r"(?<![가-힣])안\s+(?:가|쏘)|아니(?:다|라|에요|예요|요|야|고|었습니다)|"
+                         r"(?<![가-힣])아니(?:오)?(?=$|[^가-힣])|아닙|아닌|못(?:했|하|봅|봤|갑)|없|금지")
+
+EN_NEGATIVE = re.compile(r"\b(?:not|no|never|cannot|without|gone|missing|lost|disappeared|unsure|uncertain)\b|"
+                         r"\b(?:ban|banned|prohibited|forbidden)\b|n['’]t\b|\bhold (?:your )?fire\b|\b(?:stop|cease) (?:fire|firing|shooting)\b", re.I)
+
+KO_UNCERTAIN = re.compile(r"(?:것|거)\s*같|듯|아마|어쩌면|확실(?:하지|치는|하지는)|인지\s*모르|"
+                          r"추정|가능성|불확실|일\s*수\s*있")
+
+EN_UNCERTAIN = re.compile(r"\b(?:may|might|could(?!\s+you\b)|seems?|think|probably|possibly|possible|"
+                          r"perhaps|maybe|apparently|suspect|likely|unsure|uncertain)\b|"
+                          r"\bnot (?:sure|certain)\b", re.I)
+
+KO_CERTAIN = re.compile(r"틀림없|분명(?:히|하다|합니다|해요)|확실(?:히|하다|합니다|해요)|반드시")
+
+EN_CERTAIN = re.compile(r"\b(?:must be|definitely|certainly|undoubtedly)\b", re.I)
 
 NUMBER_WORDS = dict(zip("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(), range(20)))
 
@@ -307,6 +471,31 @@ EN_ROLE_NAMES = {**dict.fromkeys(('minute', 'minutes'), '분'),
                  **dict.fromkeys(('second', 'seconds'), '초'),
                  **dict.fromkeys(('meter', 'meters', 'metre', 'metres', 'm'), '미터'),
                  **dict.fromkeys(('set', 'sets'), '세트')}
+
+KO_NEGATIVE_EQUIVALENT = re.compile(r'모르|모릅|모른|모를|몰라|몰랐|부족|패배|잃|사라(?:졌|진|져|지)')
+
+KO_ENKO_EXTRA_NEGATIVE = re.compile(
+    r'(?:(?<![가-힣])|(?<=이동|기동|사격|통행|접근|지원|수리|치료|건설|설치|작업|진입|출입|복구))'
+    r'불가(?:능)?(?=$|[^가-힣]|[하합해했한할함입임였인라로는은이가을를])|'
+    r'(?<![가-힣])안\s*들(?:리|려|렸|린|릴|립)')
+
+KO_ENKO_DENIED_NEGATIVE = re.compile(
+    r'불가(?:능)?하?(?:지(?:는|도)?|진)\s*않|'
+    r'불가(?:능)?(?:한|인)\s*(?:것|건)(?:은|이)?\s*(?:아니|아닙)|'
+    r'안\s*들리(?:지(?:는|도)?|진)\s*않')
+
+KO_MODAL_EQUIVALENT = re.compile(r'(?:수|수도)\s*있|가능(?:합|하|한|할|해)|생각')
+
+EN_REPEATED_NO = re.compile(r'\bno(?:[\s,!?;:.]+no\b)+', re.I)
+
+ENKO_SPOKEN_NEGATIONS = (
+    (r"\b(?:don't|do not) worry$", r'걱정\s*마(?:세요|요)?$'),
+    (r"\b(?:didn't|did not) buy (?:it|that|this|(?:the|a|an|any|some) [a-z]+)$",
+     r'(?<![가-힣])안\s+샀(?:어|어요|다|습니다)$'),
+    (r"\b(?:didn't|did not) do (?:it|that)$", r'(?<![가-힣])안\s+(?:했(?:어|어요|다)|한\s+거(?:야|구나))$'),
+    (r"\bi don't$", r'(?<![가-힣])안\s+해(?:요)?$'),
+    (r"\b(?:i can't|i cannot|not able to)$", r'(?<![가-힣])못\s+(?:해(?:요)?|하니까)$'),
+)
 
 EN_TRANSLATION_TOPIC = re.compile(r'\b(?:translat(?:e[sd]?|ing|ions?|ors?)|interpreters?|interpreting)\b', re.I)
 
@@ -350,6 +539,43 @@ def quantity_issues(source, target, *, reverse=False):
     missing = roles(source, not reverse) - roles(target, reverse)
     return [ROLE_NAMES[unit] + ' 숫자 대응 불일치' for unit in sorted({unit for unit, _ in missing})]
 
+def enko_negative_count(korean):
+    """Count source-compatible negatives without accepting negated impossibility.
+
+    This is deliberately separate from the Korean-to-English source checker.
+    It recognizes common forms, not arbitrary sentence polarity.
+    """
+    denied = list(KO_ENKO_DENIED_NEGATIVE.finditer(korean))
+    outside = lambda match: not any(match.start() < span.end() and span.start() < match.end() for span in denied)
+    matches = [match for pattern in (KO_NEGATIVE, KO_NEGATIVE_EQUIVALENT)
+               for match in pattern.finditer(korean) if outside(match)]
+    extras = [match for match in KO_ENKO_EXTRA_NEGATIVE.finditer(korean) if outside(match)
+              and not any(match.start() < old.end() and old.start() < match.end() for old in matches)]
+    return len(matches) + len(extras)
+
+def spoken_negations_accounted_for(english, korean):
+    def clauses(text):
+        return [part.strip() for part in re.split(r'[,;.!?…]+', text) if part.strip()]
+
+    source = clauses(english.casefold().replace('’', "'"))
+    target = clauses(korean)
+    if len(source) != len(target):
+        return False
+    matched_spoken = False
+    for src, dst in zip(source, target):
+        expected = len(EN_NEGATIVE.findall(EN_REPEATED_NO.sub('no', src)))
+        if expected <= enko_negative_count(dst):
+            continue
+        # A contrast or a second predicate can put this ending on another claim.
+        if re.search(r'\b(?:but|although|whereas|while|and)\b', src) or re.search(
+                r'(?:지만|는데|은데|았고|었고|했고|샀고|더라도|면서)\s', dst):
+            return False
+        if expected != 1 or not any(re.search(en, src) and re.search(ko, dst)
+                                    for en, ko in ENKO_SPOKEN_NEGATIONS):
+            return False
+        matched_spoken = True
+    return matched_spoken
+
 def correct_unstated_dollars(english, korean):
     """Remove a generated dollar unit only from the corresponding unitless amount."""
     if 'k' not in english.lower() or EN_DOLLAR.search(english) or CURRENCY_CONTEXT.search(english):
@@ -386,3 +612,416 @@ GLOSSARY = [('\\bB\\s*T\\s*R\\b', 'BTR'),
  ('\\bB\\s*M\\s*P\\b', 'BMP'),
  ('\\bF\\s*O\\s*B\\b', 'FOB'),
  ('\\bH\\s*A\\s*B\\b', 'HAB')]
+
+
+MAP_LABELS = ("02-Captain's Farm", '02-Neset', '03-EB Petrol', '03-Radio Tower', '04-Ammo Dump', '04-Halsane',
+ '04-Observation Outpost', '2 Story', '5 Wing HQ', 'ATC', 'ATC Tower', 'Abandoned Airfield', 'Abandoned Farm',
+ 'Abandoned Homes', 'Abandoned Island', 'Abandoned Service Hangars', 'Abandoned Soviet Base',
+ 'Abandoned Storage', "Abdel's Farm", "Abdul's Farm", 'Abul Khasib', 'Abul Khasib West', 'Admin', 'Adnaklett',
+ 'Agasi', 'Agro', 'Airfield Admin', 'Airfield Checkpoint', 'Airfield Defenses', 'Airfield Hangars',
+ 'Airfield Outpost', 'Airfield Trenches', 'Airforce Camp', 'Airport Hotel', 'Airport Service Facilities',
+ 'Airport Terminal', 'Airstrip', 'Ajabay', 'Ak Toba', "Akhtar's Compound", 'Akim', 'Akim Central',
+ 'Akim Lower', 'Akim Upper', 'Al Badran', 'Al Jamhoria', 'Al Khora', 'Al Latif', 'Al Majidia', 'Al Taleah',
+ 'Al Taleah West', 'Al Toza', 'Al Tuwaisa', 'Al Tuwaisa East', 'Al Tuwaisa North', 'Al Tuwaisa SE',
+ 'Al Tuwaisa SW', 'Al Tuwaisa South', 'Al Yawiyah', 'Al Yawiyah North', 'Al Yawiyah South', 'Al-Fallujah',
+ 'Al-Khadra', 'Al-Khidhir Estates', 'Al-Zawahiri Compound', 'Alexei Posad', 'Alexey Posad', 'Ali Abad',
+ 'Ali Air Base', 'Ali Airbase NW', 'Ali Billet', 'Ali Hangar 1', 'Ali Hangar 6', 'Ali Hangar 7',
+ 'Ali Hangars 3 & 4', 'Alingal', 'Alleys', 'Alma', 'Almond Orchard', 'Alpha', 'Ambar Banda',
+ 'Ambar Banda Bridge', 'Ambush Hill', "Amiri's Abode", 'Ammo Cache', 'Ammo Hill', 'Ammo Warehouse',
+ 'Ammunition Bunker', 'Ancient Ruins', 'Antenna Compound', 'Antenna Facility', "Anton's Homestead",
+ 'Apartments', 'Arandu', 'Aringshah', 'Armory', 'Army HQ', 'Askari Hill', 'Askari Outskirts', 'Askari Slums',
+ 'Asmar', 'At Tannuhmah', 'Attock', 'Auxiliary Storage', 'Backalleys', 'Badeen', 'Bahadur',
+ 'Bahadur Agriculture', 'Bahadur Farm', 'Bahadur Fields', 'Bahadur Hill', 'Bahadur Proper', 'Bahadur Valley',
+ 'Bahadur West', 'Bakery', 'Bannu Rd', 'Baraka Blockade', 'Baraka Central', 'Baraka East', 'Baraka Market',
+ 'Baraka North', 'Baraka Road Blockade', 'Baraka Road East', 'Baraka Road Market', 'Baraka Road North',
+ 'Baraka Road South', 'Baraka Suburbs', 'Baraka West', 'Barakat', 'Batha', 'Bay Comeau Central',
+ 'Bay Comeau East', 'Bay Comeau West', 'Bazaar', 'Bazaar East', 'Bazaar West', 'Beach Defenses', 'Beachhead',
+ 'Bend', 'Bilovia', 'Bilovia Farm', 'Bilovia Overpass', 'BioChem Lab', 'BioChem Plant', 'Biochem Lab',
+ 'Blue House', 'Blue Mosque', "Boar Hunter's Club", 'Bog Camp', 'Bombed Apartment', 'Bombed Apartments',
+ 'Boris Farmstead', "Boris' Farmstead", 'Borneset Shipyard East', 'Borneset Shipyard West',
+ 'Bornset Shipyard East', 'Bornset Shipyard West', 'Borvettunnelen', 'Bravo', 'Brickworks', 'Bridge',
+ 'Bridge Alpha', 'Bridge Construction', 'Bridge Hold East', 'Bridge Hold West', 'Bridge Outpost',
+ 'Bridgehead', 'Bridgeview Apartments', 'Bringedal', 'Bringedalslia', 'Bunker', 'Bunker Alpha',
+ 'Bunker Bravo', 'Bunker Chharlie', 'Bunkers', 'Bus Terminal', 'Butcher', "Butcher's House", 'CFB Goose Bay',
+ 'Canal Crossing', 'Canal Farm', 'Canal Residences', 'Canal Town', 'Cannabis Farm', 'Canyon Choke Point',
+ 'Canyon Chokepoint', 'Canyon Exit NE', 'Canyon Exit North', 'Capo', "Captain's Farm", 'Cargo Warehouse',
+ "Carpenter's Guild", 'Cartright', 'Castle', 'Castleview Apartments', 'Cement Plant', 'Cemetary', 'Cemetery',
+ 'Central Ali Air Base', 'Central Apartments', 'Central Baraka', 'Central Compound', 'Central DC',
+ 'Central DC 1', 'Central DC 2', 'Central District', 'Central Estates', 'Central Iraqi Hangars',
+ 'Central Lashkar', 'Central Mansion', 'Central Narva', 'Central Nasrat', 'Central Orchard', 'Chakar Kot',
+ 'Chanwan', 'Chanwan Docks', 'Chanwan Warehouse', 'Charlie', 'Checkpoint', 'Checkpoint Alpha',
+ 'Chernikov Bridge', 'Chernikov Central', 'Chernikov Electric', 'Chernikov Shoreline', 'Chop Garage',
+ 'Chop Shop', 'Church', 'Churchill', 'Civilian ATC', 'Civilian ATC Tower', 'Civilian Hangars', 'Cliffside',
+ 'Cliffside Compound', 'Clinic', 'Clover Leaf', 'Cloverleaf', 'Coal Shed', 'Coal Storage', 'Comeau Central',
+ 'Comeau Gas Station', 'Comeau Hay Barn', 'Comeau Homestead', 'Commerce District', 'Commercial District',
+ 'Commercial District East', 'Commercial District North', 'Commercial District South',
+ 'Commercial District West', 'Commercial North', 'Commercial SE', 'Commercial SW', 'Communication Outpost',
+ 'Communications Outpost', 'Communications Towers', 'Compound', 'Compound 16', 'Compound Abrams',
+ 'Compound North', 'Compound Zulu', 'Construction Compound', 'Construction Site', 'Construction Yard',
+ 'Contractor Compound', 'Convoy', 'Cottages', 'Council Towers', 'Courtyard', 'Crash Site', 'Creek',
+ 'Cross Roads Central', 'Cross Roads NE', 'Cross Roads NW', 'Crossing', 'Crossroad', 'Crossroads',
+ 'Crossroads Apartments', 'Crossroads Block North', 'Crossroads Block South', 'Crossroads SE', 'Crucible',
+ 'Crucible Alpha', 'Crucible Bravo', 'Crucible Gamma', 'Customs Office', 'Cutoff Position', 'Dacun',
+ 'Dacun Admin', 'Dacun Docks', 'Dacun Waterfront', 'Dairy Farm', 'Dam Administration', 'Dam Gatehouse',
+ 'Dam Inlet', 'Dam Maintenance', 'Dam Storage', 'Daniel-Johnson Dam', 'Darbond', 'Darbond Hill', 'Darin',
+ 'Date Orchard', 'Date Orchards', 'Date Orrchard', 'Delta', 'Depot', 'Deraki', 'Derapet', 'Derevnya',
+ 'Desert Edge', 'Desna', 'Destroyed Bridge', 'Destroyed Hangars', 'Diefenbunker', 'Dieppe', 'Dieppe Bridge',
+ 'Dieppe Central', 'Dieppe East', 'Dieppe West', 'Distribution Center', 'Distribution Centre',
+ 'District Center', 'Ditch', 'Docks', 'Dog Park Apartments', 'Dogram', 'Dongchung East', 'Dongchung West',
+ 'Dossland', 'Downtown Storefronts', "Dr. Zeno's Holisitic Medicine", 'Drilling Site', 'Drug Den',
+ 'Drying House', 'Dur Al Mattar', 'Duwu', 'Dylym', 'EB Petrol', 'East Al-Khidhir', 'East Al-Khidir',
+ 'East Apartments', 'East Batha', 'East DC', 'East Flank', 'East Gate', 'East Mogilyovo', 'East Mosque',
+ 'East Novo', 'East Orchard', 'East Outskirt', 'East Outskirts', 'East Ridge', 'East Service Hangar',
+ 'East Stepne', 'East Suburb', 'East T', 'Eastern Bank', 'Eastern Poppy Farms', 'Eastern Ridgeline', 'Echo',
+ 'Eik', "Elder's Compound", "Elders' Suburb", 'Employee Area', 'Entrance', 'Entry Tunnels', 'Eridu', 'Estate',
+ 'Extremist Suburb', 'FOB Conolly', 'FOB Grace', 'FOB Inkpen', 'FOB Papanov', 'Factory', 'Fama Apartments',
+ 'Farm', 'Farm Housing', 'Farming Community', 'Farming Village', 'Farms', 'Farmstead', 'Fermont', 'Field',
+ 'Firebase Anna', 'Firebase Boris', 'Firebase Dmitri', 'First Stand', 'Fish Oil Factory', 'Fishing Dock',
+ 'Fishing Village', 'Flatene', 'Flatholmen', 'Forest House', 'Forest Industrial', 'Fort', 'Fortification',
+ 'Fortifications', 'Fortified ATC', 'Fortified Farm', 'Fortified Farmstead', 'Fortress', 'Foundry',
+ 'Four Corners', 'Four Points', 'Foxtrot', 'Fruit Farm', 'Fuel Depot', 'Fuel Island', 'Fuel Storage',
+ 'Fuel Storage North', 'Fuel Storage Processing', 'Furlongs', 'Garages', 'Gardez', 'Gas Station', 'Gas Town',
+ "General's House", 'Generators', 'Geneva Apartments', 'Geneva Apts', 'Ghawchak Village', 'Ghost Town',
+ 'Godri', 'Gold Mine', 'Golf', 'Gosam', "Governor's Estate", 'Grain Processing', 'Gran Dell', 'Grape Farm',
+ 'Green Bridge East', 'Green Zone', 'Gromova East', 'Gromova North', 'Gromova West', 'Groves St',
+ 'Guesthouse', 'Gulestan', 'Gun Range', 'HV North', 'HV South', 'HVT Compound', 'Hallal Market', 'Halsane',
+ 'Halsatoppen', 'Hangar', 'Hangar Alpha', 'Hangar Bravo', 'Hangar Charlie', 'Hangar Delta', 'Hangars',
+ 'Hangers', 'Hangu', 'Hangu Agriculture', 'Hangu Orchard', 'Hangu Pitch', 'Hangu Proper', 'Hangu South',
+ 'Happy Valley', 'Happy Valley Central', 'Happy Valley Industrial', 'Harbour', 'Harbour Town', 'Hareer',
+ 'Harju Industrial', 'Harju Outskirts', 'Heights', 'Helgheim', 'Helicopter Base', 'Hell Ridge', 'Hemp',
+ 'Hemp Farm', 'Hemp Nursery', 'Hemp Processor', 'Heroysund', 'Highway 10', 'Highway 10 Bridge',
+ 'Highway 10 Farmstead', 'Highway 10 North Bridge', 'Highway 10 South Bridge', 'Highway 6 Bridge',
+ 'Highway 6 Gas Station', 'Highway 6 Interchange', 'Highway Edge', 'Highway Farm', 'Highway Farms',
+ 'Highway South Bridges', 'Hill 11', 'Hill 123', 'Hill 13', 'Hill 137', 'Hill 24', 'Hill 324', 'Hill 37',
+ 'Hill 57', 'Hilltop', 'Hilltop Bunker', 'Hilltop Encampment', 'Hilltop Estate', 'Hilltop Farm',
+ 'Hilltop North', 'Hilltop Old Bunker', 'Hilltop Redoubt', 'Hilltop South', 'Hilltop Storage',
+ 'Hjelmelandsgarden', 'Holdout', 'Homestead', 'Hotel', 'Hotel International', 'House', 'Houses',
+ 'Hunting Lodge', 'Hydro Station', 'Hyena Road', "Igor's Homestead", "Imam's Compound", "Imam's Residence",
+ 'Industrial Park', 'Industrial Yard', "Informant's Compound", 'Insurgent Checkpoint', 'Insurgent Hideout',
+ 'Intake Control', 'Interchange', 'Intersection', 'Intersection Homes', 'Iraqi Hangars 12 & 13',
+ 'Iraqi Hangars 16 & 17', 'Iraqi Hangars 18 & 19', 'Iraqi Hangars 21 & 22', 'Iraqi Hangars 23 & 24',
+ 'Iraqi Hangars 25 & 26', 'Irrigation', 'Island Alpha', 'Island Bravo', 'Island Charlie', 'Island Farm',
+ 'Island House', 'Island Park', 'Island Suburbs', 'Ivangorod Krepost', 'Ivangorod Outskirts', 'Ivanivka',
+ 'J Station', 'Jarvikyla', 'Jaykur', 'Jipashi', 'Jouzara', 'Jouzara Hill', 'Jouzara Proper', 'Jouzara Valley',
+ 'Jowman', 'Jubai', 'Jubai Riverside', 'Järvikylä', 'Kaga', 'Kalinovka', 'Kalinovka School', 'KamKay',
+ 'Kamardhand', 'Kanda Court', 'Kanepi Apartments', 'Kanepi North', 'Kanepi Rd', 'Kanepi South', 'Kanju',
+ 'Kanju Lower', 'Kanju Upper', 'Kardalan', 'Khabsi North', 'Khadizai', 'Khadizai Radio Tower', 'Khail',
+ 'Khall', 'Khune', 'Kibasi Central', 'Kibasi Market', 'Kibasi NE', 'Kibasi NW', 'Kibasi North',
+ 'Kibasi North West', 'Kibasi Police Station', 'Kibasi South', 'Kibasi West', 'Kiriku', 'Klyuchove',
+ 'Korsneset', 'Kotal', 'Kreenholm', 'Kropy', 'Kumbar Maidan Lower', 'Kumbar Maidan Upper', 'Kunar', 'Kushtoz',
+ 'Kuznets', 'Käpy', 'Käpy Lower', 'Käpy Upper', 'Lagoon', 'Lakay Gas Station', 'Lakay Pass', 'Lakay Ridge',
+ 'Lakeside House', 'Landing Zone', 'Larnaw', 'Lashkar', 'Lashkar East', 'Lashkar Market', 'Lavender Estate',
+ 'Lavender Farm', 'Leader Compound', 'Lia', 'Lighthouse', 'Lillehaug', 'Liminka', 'Ljosrnyr', 'Loading Bay',
+ 'Loading Dock', 'Loading Platform', 'Lobby', 'Lodi Khel', "Logger's Homestead", 'Logging Camp',
+ 'Logistics Center', 'Logistics Hub', 'Lost Reservists', 'Lower Corridor', 'Lower DC', 'Lower District East',
+ 'Lower District West', 'Lower Eik', 'Lower Entrance', 'Lower Estates', 'Lower Jouzara', 'Lower Khadizai',
+ 'Lower Mogilyovo', 'Lower Mohd Zai', 'Lower Nasrat', 'Lower Oil Storage', 'Lower Orchard', 'Lower Petrivka',
+ 'Lower Plantation', 'Lower Poppy Farms', 'Lower Sarozai', 'Lower Stepne', 'Lower Teishan', 'Lower Thirah',
+ 'Lumber Mill', 'Lumber Storage', 'Lumber Yard', 'Lumberyard', 'MSR Apartments', 'MSR Intersection',
+ 'MSR North Compounds', 'MSR Overwatch', 'MSR Overwatch SE', 'MSR Overwatch SW', 'MSR Overwatch W',
+ 'MSR South Compounds', 'Mahatt Ur', 'Main Room', 'Main Street Blockade', 'Maintenance', 'Malak Abad',
+ 'Malgir', 'Mandagal', 'Manor', 'Manyal', 'Marina', 'Marjah', 'Market', 'Market Center',
+ 'Market Shipping Area', 'Market Square', 'Matal', 'Material Storage', 'Materials Site', 'Matrenino Hills',
+ "Mayor's Compound", 'Mechanic', "Mechanic's Homestead", 'Medical Clinic', 'Menzai', 'Metsäkylä',
+ 'Metsäkylä Apartments', 'Metsäkylä Lower', 'Metsäkylä North', 'Metsäkylä South', 'Metsäkylä Upper',
+ 'Military ATC', 'Military ATC Tower', 'Military Airbase', 'Military Apartments', 'Military Barracks',
+ 'Military Base', 'Military Housing', 'Military Housing Central', 'Military Housing NW',
+ 'Military Housing SE', 'Military Warehouse', "Mimi's Marsh", 'Mine Entrance', 'Missile Silos Underground',
+ 'Missle Silo', 'Mobile Offices', 'Modi Khel', 'Mogilyovo Farm', 'Mogilyovo Foothills', 'Mohd Zai',
+ 'Monastery', 'Monolith', 'Monument Park Apartments', 'Morris Crescent', 'Mosque', 'Mosque Compound', 'Motel',
+ 'Muallimin', 'Muallimin NE', 'Muftiyah', 'Muftiyah Bridge', "Muhammad's Compound", "Mullah's Compound",
+ 'Mäntyharju', 'NE Outskirts', 'NORAD Facility', 'NORAD Ground Station', 'Naan Market', 'Naan Merchant',
+ 'Nahrain', 'Nahrain Central', 'Nahrain North', 'Nahrain South', 'Nangalam', 'Narova', 'Narova Abandoned',
+ 'Narova East', 'Narova Ruins', 'Narva Castle', 'Narva Heights', 'Narva Ridge', 'Narva Station',
+ 'Nasrat Proper', 'Naval Refueling Station', 'Navy Base', 'Navy Port', 'Neighbourhood', 'Neightbourhood',
+ 'Neset', 'Nexus', 'Nilaw', 'Niva Lower', 'Niva Radio Tower', 'Niva Upper', 'Nomad Camp', 'North Al-Khidhir',
+ 'North Ali Air Base', 'North Apartment', 'North Batha', 'North Canal', 'North Gate', 'North Highway Bridges',
+ 'North Market', 'North Novo', 'North Orchard', 'North Poppy Farm', 'North Ridge', 'North Road Pass',
+ 'North Silos', 'North Suburb', 'North Suburbs', 'North VCP', 'Northern Apartments', 'Northern Neighborhood',
+ 'Nova Isle', 'Novac', 'Novo', 'Novo Farm', 'Novo Outskirt', 'Novo Outskirts', 'Novo Ozerne North',
+ 'Novo Ozerne South', 'Novo Radio Tower', 'Novo Ridgeline', 'Nuristan', 'Nursery', 'Nyland', 'Näkymä',
+ 'OP Chaxton', 'OP Fortress', 'OP Hebb', 'OP Larosse', 'OP Leeks', 'OP Letterkenny', 'Oasis',
+ 'Oasis Apartments', 'Oasis Park', 'Observation Outpost', 'Observation Post', 'Oil Cisterns', 'Oil Refinery',
+ 'Old Barracks', 'Old Camp', 'Old Convent', 'Old Estate', 'Old Factory', 'Old Fort', 'Old HQ',
+ 'Old Homestead', 'Old Hospital', 'Old Shacks', 'Old Town', 'Old Train Station', 'Old Train Yard',
+ 'Old Van Doo Garrison', 'Open Air Market', 'Operations Offices', 'Opium Blackmarket', 'Orchard',
+ 'Oru Village', 'Oru Village East', 'Oru Village West', 'Outdoor Market', 'Outpost', 'Outskirts',
+ 'Overgrown Village', 'Overpass', 'Overpass Ridge', 'Ozerivka', 'P115 Intersection', 'Palace', 'Pallane',
+ 'Paper Mill', 'Paprok', 'Parun', 'Parusinka', 'Paseka', 'Paseka North', 'Paseka South', 'Patrol Base',
+ "Pavlov's Farm", 'Penstocks', 'Peredove', 'Petrivka', 'Petrivka Co-Op', 'Petrivka Co-op',
+ 'Petrivka Overpass', 'Petrol Station', 'Pier One', 'Pier Three', 'Pier Two', 'Pig Farm', 'Pipe Control',
+ 'Pipeline', 'Plantations', 'Plateau Village', 'Plaza', 'Police Station', 'Pond Junction', 'Pondside',
+ 'Poppy Farm', 'Poppy Farms', 'Postville', 'Postville North', 'Power Plant', 'Power Plant Admin',
+ 'Power Plant Docks', 'Power Station', 'Power Station North', 'Power Station South', 'Powerplant Admin',
+ 'Powerplant Basement', 'Powerplant Main Floor', 'Powerplant Roof', 'Powerplant Warehouse', 'Pride Rock',
+ 'Pump Site', 'Pump Station', 'Qalat', 'Quarry', 'Quarry North', 'RRB Site', 'Radar Station', 'Radio Hill',
+ 'Radio Station', 'Radio Station North', 'Radio Tower', 'Rail Bridge', 'Recycling Station', 'Refinery',
+ 'Refinery Housing', 'Refueling Area', 'Refugee Camp', 'Refugee Camp East', 'Refugee Camp West',
+ 'Regional Admin', 'Rentang', 'Rentang Admin', 'Rentang Port North', 'Rentang Port South', 'RepairShop',
+ 'Research Station', 'Residence', 'Rice Farm', 'Ridgeline', 'Ridgeline Defenses', 'Ridgeline Silos',
+ 'Ring Road', 'Ring Road North', 'Ring Road South', 'Risala', 'River Crossing', 'River Estate',
+ 'River Fortification', 'River Fortifications', 'River Overlook', 'Riverside', 'Riverside Compounds',
+ 'Riverside Estates', 'Riverside Farms', 'Riverside Hamlet', 'Riverside Khidhir', 'Riverside Residence',
+ 'Riverview Villa', 'Road Block', 'Roadside', 'Rocky gorge', 'Rooftop House', 'Roundabout', 'Ruins',
+ 'Russian Border Checkpoint', 'Russian Outpost', 'SW Canyon Exit', 'Sablya', 'Sablya Outskirts', 'Sahib Abad',
+ 'Sanbai', 'Sao', 'Sarak', 'Sarozai Highlands', 'Sarozai Hill', 'School', 'Scrap Yard', 'Scrapyard',
+ 'Service Area', 'Shacks', 'Shako', 'Shamal Compound', 'Shanty', 'Shanty Marina', 'Shark Cove', 'Sheena',
+ "Sheik's Compound", 'Sheikhan', 'Sheshatshiu', 'Sheshatshiu East', 'Sheshatshiu West', 'Shevchenko',
+ 'Shevchenko Quarry', 'Shimik', 'Shipbreaker', 'Shipbreakers', 'Shipbreakers Admin', 'Shipping Center',
+ 'Shipping Centre', 'Shipping Yard', 'Shipwreck', 'Shipwreck Cove', 'Shopping Center', 'Shopping District',
+ 'Shoreside House', 'Shrine', 'Shtugra Waterfall', "Shu' Aiba", "Shu'Aiba", "Shu'Aiba Market", "Shu'aiba",
+ "Shu'aiba Maket", "Shu'aiba Market", 'Shuman', 'Shura Compound', 'Shurta Apartment E', 'Shurta Apartment W',
+ 'Shurta Apartments', 'Shurta Neighborhood', 'Signals Regiment HQ', 'Silos', 'Sinbad Island',
+ 'Sinbad Island North', 'Skywalk', 'Sluda Hamlet', 'Sluda Overlook', 'Slums', 'Small Mosque', 'Smuggler Hill',
+ "Smuggler's Den", 'Sokolov', 'Soloninki', 'Soloninki Lower', 'Soloninki Ruins', 'Soloninki Upper', 'Souk',
+ 'South Ali Air Base', 'South Apartments', 'South Batha', 'South Block', 'South Compound', 'South East Farm',
+ 'South Entrance', 'South Farm', 'South Highway Bridges', 'South Novo', 'South Orchard', 'South Ridge',
+ 'South Silos', 'South Village', 'Southern Apartments', 'Southern Approach', 'Southern Farm',
+ 'Soviet Outpost', 'Soviet Radio Station', 'Springwater Homestead', 'Staging Area', 'Stairwell',
+ 'Steinsletta', 'Steinsletta Foot Hills', 'Steinsletta Ridge', 'Stepne', 'Stepne Dairy', 'Stepne Dairy Farm',
+ 'Stepne Farm', 'Stonebend', 'Storage', 'Storage Bunker', 'Storage Center', 'Storage Site South',
+ 'Stordalen Pass', 'Stordalen Ridge', 'Storefronts', 'Storehouses', 'Strip Mall', 'Student Apartments',
+ 'Sub Pen', 'Suburb', 'Sugar Plantation', 'Suni Khel', 'Svingen', 'Swamp Homestead', 'Syed Abad',
+ "Sympathizer's Compound", 'TACAN Site', 'TV Station', 'Tacan Site', 'Taishan', 'Taishan Lower',
+ 'Taishan Upper', 'Takur Ghar', 'Taqqut Coop', 'Tatar', 'Taxi Homestead', 'Teishan Harbour',
+ 'Telecom Compound', 'Telecom Facility', 'Tempest Central', 'Tempest East', 'Tempest Estate', 'Terminal',
+ 'Terminal Building', 'The Brick', 'The Nest', 'Thirah', 'Thirah Highlands', 'Tizak', 'Toba', 'Togh Sarai',
+ 'Toor Camp', 'Toormang', 'Toormang East', 'Toormang West', 'Torpedo Factory', 'Torpedo West', 'Town  Hall',
+ 'Town Hall', 'Tractor Co-op', 'Train Bridge', 'Train Depot', 'Train Inspection', 'Train Station',
+ 'Train Yard', 'Training Camp', 'Training Center', 'Transfer Station', 'Treeline', 'Trenches', 'Tri Commons',
+ 'Truck Station', 'Truck Stop', 'TruckStop', 'Trucking Depot', 'Truckstop', 'Trudove', 'Trudove Outskirts',
+ 'Tunnel Defences', 'Tunnel Defenses', 'Tunnel Entrance', 'Turbine Hall', 'Turu Apartments', 'Twin Compound',
+ 'Two Story', 'Underground Dam Outlet', 'University', 'Upper Ambar Banda', 'Upper DC',
+ 'Upper DC Compound East', 'Upper DC Compound West', 'Upper District East', 'Upper District West',
+ 'Upper Eik', 'Upper Khadizai', 'Upper Lashkar', 'Upper Nasrat', 'Upper Orchard', 'Upper Petrivka',
+ 'Upper Plantation', 'Upper Poppy Farms', 'Upper Rooms North', 'Upper Rooms South', 'Upper Sarozai',
+ 'Upper Slums', 'Upper Thirah', 'Urban North', 'Urban Outskirts', 'Urban South', 'Urmul', 'Uskedalen',
+ 'Uuskula Apartments', 'Uuskula Towers', 'Uwaysan', 'VCP', 'VLF Array', 'Vaagen', 'Verto', 'Verto North',
+ 'Verto South', 'Village', 'Village Echo', 'Vineyard', 'WW2 Bunkers', 'Walled Courts', 'Walled Farm',
+ 'Warehouse', 'Warehouse 21', 'Warehouses', 'Warlord Compound', 'Waste Treatment',
+ 'Waste Treatment Processing', 'Watapur', 'Water Storage', 'Water Tower', 'Waterfall', 'Waterfall Village',
+ 'Waterside Houses', 'Weather Station', 'West Al-Khidhir', 'West Al-Khidir', 'West Batha', 'West DC',
+ 'West Entrance', 'West Flank', 'West Harju', 'West Mogilyovo', 'West Novo', 'West Outskirts',
+ 'West Petrivka', 'West Stepne', 'West Suburb', 'West T', 'Western Farms', 'Western Fringe',
+ 'Western Neighborhood', 'Western Ridge', 'Western Spy Farm', 'Western Suburbs', 'Wheat Farm',
+ "Women's Mosque", 'Wunda Mart', 'Wundamart', 'Wushiwan', 'Yard Apartments', 'Yeho Airfield',
+ 'Yeho Airfield Hangers', 'Yevhinivka', 'Yueshan', 'Yueshan Admin', 'Yueshan Warehouse', 'Yunbo',
+ 'Yunbo Docks', 'ZD-30 Compound', 'Zatar Compound', "Zeno's Homestead", 'Zolota', 'Zolota Bunkers',
+ 'Zolota Hillside')
+
+
+MAP_MODES = {'Al Basrah': {'AAS': (35, 46, 76, 190, 235, 257, 404, 412, 478, 507, 690, 693, 712, 874, 887, 917, 971, 1064,
+                       1136),
+               'Fireteam': (),
+               'Invasion': (20, 32, 34, 44, 46, 48, 51, 52, 53, 58, 59, 60, 76, 96, 101, 162, 179, 228, 266,
+                            300, 307, 309, 332, 410, 412, 419, 448, 461, 466, 474, 476, 477, 478, 480, 489,
+                            506, 507, 537, 567, 574, 575, 576, 577, 580, 631, 688, 712, 717, 792, 837, 854,
+                            855, 875, 887, 958, 974, 975, 976, 985, 1064, 1066, 1089, 1093, 1094, 1135, 1136,
+                            1148, 1177),
+               'RAAS': (20, 21, 33, 44, 46, 47, 48, 49, 50, 51, 52, 54, 55, 57, 56, 58, 59, 60, 76, 101, 128,
+                        162, 180, 182, 229, 233, 242, 260, 266, 299, 301, 309, 321, 332, 410, 412, 419, 434,
+                        461, 466, 473, 474, 475, 478, 479, 480, 489, 507, 523, 537, 538, 544, 567, 568, 574,
+                        575, 578, 579, 581, 582, 631, 669, 690, 689, 692, 698, 712, 717, 718, 768, 769, 792,
+                        794, 797, 798, 837, 854, 855, 875, 888, 917, 918, 959, 960, 972, 976, 973, 977, 978,
+                        985, 986, 1001, 1065, 1066, 1089, 1093, 1094, 1097, 1135, 1136, 1148, 1180),
+               'Seed': (145, 274, 412, 680, 793, 921),
+               'Skirmish': (10, 133, 181, 218, 266, 284, 328, 466, 506, 669, 712, 713, 653, 793, 837, 855,
+                            1001, 1032, 1064, 1148)},
+ 'Anvil': {'AAS': (608, 816, 859, 876, 1144),
+           'Invasion': (504, 522, 608, 669, 816, 855, 1130, 1144),
+           'RAAS': (84, 88, 161, 163, 164, 184, 185, 186, 187, 209, 218, 232, 255, 355, 359, 468, 504, 515,
+                    520, 524, 608, 609, 641, 669, 763, 816, 853, 855, 876, 883, 914, 1018, 930, 1122, 1128,
+                    1129, 1130, 1142, 1144, 1158),
+           'Skirmish': (160, 274, 373, 767, 822, 1003, 1004)},
+ 'Black Coast': {'AAS': (220, 306, 398, 555, 708, 851, 1040, 1077, 1085, 1137),
+                 'Invasion': (221, 223, 260, 263, 306, 392, 396, 430, 431, 432, 491, 555, 593, 602, 742, 778,
+                              779, 804, 811, 826, 834, 835, 836, 849, 851, 931, 932, 1077, 1085),
+                 'RAAS': (220, 221, 222, 223, 306, 376, 396, 398, 490, 555, 621, 708, 799, 811, 834, 849, 851,
+                          856, 877, 878, 931, 1077, 1078, 1085, 1137, 1178),
+                 'Seed': (91, 412, 556, 803),
+                 'Skirmish': (260, 378, 464, 665, 678, 1041, 1085)},
+ 'Chora': {'AAS': (218, 412, 469, 607, 638, 709, 712, 783, 882, 1119, 1144),
+           'Insurgency': (),
+           'Invasion': (256, 469, 519, 535, 607, 669, 709, 712, 725, 783, 858, 882, 991, 1119),
+           'RAAS': (19, 176, 212, 218, 256, 258, 412, 469, 470, 471, 535, 607, 638, 669, 709, 712, 726, 783,
+                    815, 858, 882, 910, 991, 1119, 1144),
+           'Skirmish': (160, 531, 815, 816, 858, 884, 927),
+           'Territory Control': ()},
+ 'Fallujah': {'AAS': (97, 146, 234, 243, 269, 551, 908),
+              'Fireteam': (),
+              'Insurgency': (),
+              'Invasion': (45, 61, 62, 97, 99, 133, 146, 175, 196, 197, 218, 243, 248, 249, 250, 253, 267,
+                           274, 275, 276, 277, 371, 428, 429, 517, 551, 552, 669, 715, 809, 813, 816, 855,
+                           881, 890, 908, 981, 982, 1085, 1049, 1148, 1195),
+              'RAAS': (61, 62, 97, 98, 99, 133, 134, 135, 146, 175, 195, 196, 218, 235, 244, 245, 246, 247,
+                       253, 259, 267, 270, 271, 274, 275, 278, 353, 371, 429, 506, 551, 669, 710, 714, 715,
+                       716, 720, 809, 855, 890, 891, 892, 908, 950, 979, 980, 1085, 1087, 1049, 1148, 1174),
+              'Seed': (440, 670, 671),
+              'Skirmish': (97, 133, 243, 506, 672, 712, 715, 981, 982, 1006, 1037, 1148, 1165),
+              'Territory Control': ()},
+ "Fool's Road": {'AAS': (85, 334, 370, 398, 486, 495, 700, 787, 1085, 1139),
+                 'Destruction': (),
+                 'Invasion': (85, 398, 495, 505, 700, 787),
+                 'RAAS': (85, 334, 398, 485, 486, 487, 489, 495, 620, 700, 765, 787, 902, 1019, 1057, 1139),
+                 'Skirmish': (171, 172, 173, 370, 498, 501, 505, 523, 625, 630, 659, 1021, 1140, 1141),
+                 'Territory Control': ()},
+ 'Goose Bay': {'AAS': (178, 369, 724, 788, 860, 952),
+               'Invasion': (8, 36, 178, 227, 329, 371, 387, 369, 456, 500, 694, 741, 723, 788, 860, 887, 899,
+                            952, 957, 962, 1055, 1086, 1160),
+               'RAAS': (8, 27, 28, 178, 227, 272, 329, 371, 378, 387, 369, 414, 456, 458, 500, 616, 694, 695,
+                        696, 697, 741, 723, 788, 860, 861, 875, 887, 899, 926, 952, 953, 954, 957, 961, 1055,
+                        1086, 1160),
+               'Seed': (457, 437, 438),
+               'Skirmish': (9, 192, 433, 443, 711, 857, 1090)},
+ 'Gorodok': {'AAS': (403, 494, 516, 751, 963, 995),
+             'Destruction': (),
+             'Insurgency': (),
+             'Invasion': (17, 40, 41, 42, 82, 151, 152, 177, 308, 396, 403, 412, 425, 499, 510, 516, 749, 751,
+                          821, 827, 838, 884, 885, 912, 924, 927, 929, 988, 989, 995, 996, 998, 1082, 1100,
+                          1101, 1179, 1181, 1186),
+             'RAAS': (41, 42, 43, 82, 147, 152, 177, 289, 308, 394, 397, 403, 412, 425, 492, 513, 516, 542,
+                      647, 676, 679, 749, 750, 751, 838, 911, 929, 963, 988, 996, 997, 998, 1081, 1082, 1101,
+                      1179, 1145, 1186),
+             'Skirmish': (7, 170, 493, 749, 902, 914),
+             'Territory Control': ()},
+ 'Harju': {'AAS': (150, 260, 436, 448, 623, 691, 701, 785, 862, 941, 1080, 1094, 1096, 1149, 1181),
+           'Invasion': (103, 137, 193, 218, 260, 317, 350, 371, 406, 408, 436, 448, 449, 463, 553, 594, 595,
+                        596, 611, 613, 623, 648, 684, 685, 686, 687, 691, 698, 701, 702, 721, 785, 830, 847,
+                        848, 850, 909, 913, 920, 941, 967, 1079, 1080, 1094, 1096, 1149, 1152, 1153, 1181,
+                        1183),
+           'RAAS': (87, 92, 136, 137, 142, 150, 193, 218, 260, 274, 283, 317, 318, 338, 365, 371, 380, 390,
+                    391, 449, 462, 463, 508, 509, 536, 543, 553, 594, 601, 611, 613, 623, 648, 682, 691, 699,
+                    701, 714, 721, 744, 745, 770, 771, 785, 806, 846, 862, 923, 941, 967, 968, 984, 1033,
+                    1045, 1080, 1088, 1094, 1096, 1095, 1148, 1149, 1152, 1159, 1167, 1181),
+           'Seed': (13, 143, 260, 1014, 1183),
+           'Skirmish': (144, 149, 414, 623, 682, 683, 651, 755, 868, 872, 1080, 1085, 1148, 1184),
+           'Territory Control': ()},
+ "Jensen's Range": {'Training': ()},
+ 'Kamdesh Highlands': {'AAS': (298, 420, 666, 727, 831),
+                       'Insurgency': (),
+                       'Invasion': (94, 188, 191, 298, 727, 786, 935, 1056, 1071),
+                       'RAAS': (24, 25, 75, 94, 105, 188, 191, 298, 304, 368, 420, 469, 554, 571, 573, 586,
+                                592, 603, 664, 666, 673, 727, 748, 782, 786, 790, 831, 832, 935, 944, 993,
+                                1031, 1056, 1071, 1131),
+                       'Skirmish': (341, 728, 729, 730, 764, 1011, 1166),
+                       'Territory Control': ()},
+ 'Kohat Toi': {'AAS': (106, 211, 367, 662, 707, 937, 1072, 1109),
+               'Insurgency': (219,),
+               'Invasion': (67, 81, 107, 110, 111, 112, 160, 213, 450, 546, 549, 569, 635, 662, 707, 1046,
+                            1068, 1109, 1118),
+               'RAAS': (67, 80, 81, 102, 106, 107, 108, 109, 110, 113, 115, 211, 213, 296, 297, 367, 450, 451,
+                        452, 453, 454, 455, 546, 547, 548, 558, 570, 598, 599, 600, 619, 632, 633, 635, 636,
+                        642, 645, 662, 704, 707, 740, 937, 938, 951, 1043, 1046, 1069, 1072, 1109, 1116, 1118,
+                        1125, 1127),
+               'Skirmish': (67, 297, 349, 359, 662, 707, 1046),
+               'Territory Control': ()},
+ 'Kokan': {'AAS': (319, 384, 426, 512, 669, 747, 772, 927, 936, 1029, 1063, 1067),
+           'Insurgency': (),
+           'Invasion': (384, 426, 669, 936, 1029, 1063, 1067),
+           'RAAS': (303, 319, 378, 384, 426, 439, 514, 518, 669, 772, 773, 789, 845, 927, 936, 990, 1029,
+                    1063, 1067),
+           'Skirmish': (359, 669, 936, 978, 990, 1061, 1062),
+           'Territory Control': ()},
+ 'Lashkar Valley': {'AAS': (38, 418, 435, 564, 604, 663, 668, 731, 933, 949, 1017, 1054, 1074),
+                    'Insurgency': (),
+                    'Invasion': (37, 38, 100, 208, 305, 323, 409, 411, 418, 423, 427, 435, 550, 564, 589, 590,
+                                 605, 606, 663, 668, 731, 820, 933, 949, 1017, 1054, 1070, 1073, 1074, 1117,
+                                 1154),
+                    'RAAS': (37, 38, 93, 100, 305, 323, 409, 411, 418, 423, 427, 435, 550, 557, 565, 566, 572,
+                             589, 590, 591, 604, 606, 663, 668, 731, 791, 816, 820, 933, 949, 1017, 1054,
+                             1070, 1073, 1075, 1076, 1154),
+                    'Skirmish': (78, 104, 346, 359, 378, 604, 999),
+                    'Territory Control': ()},
+ 'Logar Valley': {'AAS': (39, 138, 203, 204, 373, 626, 900, 1110),
+                  'Insurgency': (),
+                  'RAAS': (12, 17, 39, 138, 205, 365, 373, 378, 424, 469, 502, 505, 627, 628, 674, 712, 719,
+                           752, 900, 946, 1038, 1105, 1111, 1112, 1113, 1114, 1126),
+                  'Seed': (202, 340, 626, 1110, 1164),
+                  'Skirmish': (201, 319, 359, 374, 712, 939, 1151),
+                  'Territory Control': ()},
+ 'Manicouagan': {'AAS': (14, 77, 90, 130, 131, 218, 292, 311, 312, 379, 381, 382, 421, 622, 646, 801, 812,
+                         837, 865, 1107, 1150),
+                 'Invasion': (77, 90, 130, 131, 132, 183, 218, 267, 290, 293, 294, 295, 311, 312, 379, 381,
+                              382, 383, 421, 493, 621, 622, 646, 810, 812, 865, 903, 1060, 1091, 1107, 1150),
+                 'RAAS': (14, 77, 89, 130, 131, 132, 183, 218, 262, 267, 290, 292, 293, 294, 311, 312, 379,
+                          381, 382, 383, 400, 421, 493, 621, 622, 624, 646, 796, 801, 810, 812, 837, 839, 865,
+                          903, 879, 1060, 1091, 1107, 1150),
+                 'Seed': (238, 239, 240, 241, 291, 313, 314, 315, 316, 808),
+                 'Skirmish': (361, 363, 521, 615, 617, 618, 661, 703, 814, 850, 866, 867, 902, 987, 1015,
+                              1021, 1123, 1124, 1148, 1150)},
+ 'Mestia': {'AAS': (95, 165, 279, 282, 378, 393, 877, 1102, 1148),
+            'Invasion': (95, 280, 281, 282, 378, 393, 877, 1082, 1148),
+            'RAAS': (95, 280, 281, 282, 378, 393, 877, 970, 1102, 1148),
+            'Skirmish': (280, 281, 282, 378, 877, 1151, 1157),
+            'Territory Control': ()},
+ 'Mutaha': {'AAS': (254, 660, 651, 759, 855, 939, 983, 1008, 1020, 1144),
+            'Fireteam': (),
+            'Invasion': (86, 116, 122, 123, 125, 126, 224, 252, 267, 344, 348, 401, 483, 511, 654, 655, 656,
+                         760, 768, 816, 823, 855, 939, 1007, 1013, 1144, 1170, 1196),
+            'RAAS': (86, 119, 120, 121, 124, 126, 200, 225, 251, 267, 331, 344, 352, 354, 360, 366, 400, 401,
+                     482, 484, 439, 511, 523, 651, 652, 657, 722, 760, 762, 767, 816, 823, 855, 915, 922, 939,
+                     945, 990, 1007, 1008, 1010, 1016, 1142, 1144, 1173, 1176, 1196),
+            'Seed': (86, 218, 855),
+            'Skirmish': (117, 118, 119, 126, 127, 267, 1196),
+            'Territory Control': ()},
+ 'Narva': {'AAS': (11, 226, 417, 562, 736, 799, 807, 817, 862, 877, 882, 905, 963, 1083),
+           'Destruction': (),
+           'Fireteam': (),
+           'Invasion': (11, 199, 226, 261, 265, 371, 377, 399, 406, 417, 539, 559, 560, 583, 587, 667, 650,
+                        732, 733, 736, 737, 738, 799, 807, 816, 817, 833, 862, 877, 882, 905, 963, 966, 1036,
+                        1083, 1084, 1104, 1108, 1133, 1148, 1175),
+           'RAAS': (11, 167, 194, 210, 226, 265, 322, 327, 371, 372, 378, 399, 406, 407, 416, 540, 559, 561,
+                    563, 583, 667, 733, 734, 735, 736, 737, 739, 799, 807, 816, 818, 819, 833, 862, 877, 882,
+                    906, 907, 928, 947, 966, 1039, 1083, 1084, 1104, 1108, 1133, 1134, 1148),
+           'Skirmish': (126, 416, 736, 807, 966, 1036, 1083),
+           'Territory Control': ()},
+ 'Pacific Proving Grounds': {'AAS': (174, 800, 805, 1091, 1148),
+                             'Fireteam': (),
+                             'Seed': (174, 800, 805, 1091, 1148),
+                             'Training': ()},
+ 'Sanxian Islands': {'AAS': (182, 214, 375, 459, 496, 597, 622, 743, 862, 880, 894, 1059),
+                     'Fireteam': (),
+                     'Invasion': (182, 214, 216, 288, 333, 460, 597, 602, 622, 640, 743, 766, 862, 880, 894,
+                                  934, 965, 1012, 1051, 1060, 1147, 1194),
+                     'RAAS': (12, 89, 166, 182, 206, 214, 215, 216, 231, 237, 273, 274, 285, 286, 287, 288,
+                              324, 325, 333, 342, 375, 386, 405, 459, 460, 467, 488, 496, 497, 532, 533, 534,
+                              545, 622, 637, 640, 644, 681, 743, 757, 758, 802, 852, 862, 863, 864, 873, 880,
+                              886, 887, 893, 894, 895, 896, 897, 898, 901, 904, 934, 948, 964, 965, 969, 992,
+                              1005, 1012, 1042, 1051, 1052, 1053, 1058, 1059, 1060, 1121, 1143, 1147, 1185,
+                              1145, 1190, 1191, 1192, 1193, 1194),
+                     'Seed': (236, 342, 1103),
+                     'Skirmish': (22, 362, 682, 869, 870, 871, 1030)},
+ 'Skorpo': {'Invasion': (0, 1, 2, 3, 4, 5, 6, 23, 153, 154, 189, 326, 335, 358, 389, 441, 442, 465, 472, 503,
+                         585, 610, 667, 746, 881, 1044, 1048, 1132),
+            'RAAS': (23, 155, 156, 157, 168, 169, 189, 335, 385, 388, 389, 442, 465, 472, 503, 585, 610, 612,
+                     614, 629, 648, 667, 746, 784, 795, 829, 862, 884, 1022, 1023, 1024, 1034, 1035, 1044,
+                     1050, 1115, 1138, 1155),
+            'Skirmish': (264, 335, 465, 649, 884, 1132, 1148)},
+ 'Sumari Bala': {'AAS': (114, 218, 254, 675, 712, 925, 939, 990, 999, 1087),
+                 'Fireteam': (),
+                 'Insurgency': (),
+                 'Invasion': (159, 218, 266, 412, 669, 712, 828, 855, 1106),
+                 'RAAS': (64, 114, 159, 218, 266, 330, 669, 675, 712, 828, 855, 939, 990, 999, 1087, 1106,
+                          1182),
+                 'Seed': (18, 412, 669, 1092, 1146),
+                 'Skirmish': (412, 712, 828, 855, 990, 999, 1092),
+                 'Territory Control': ()},
+ 'Tallil Outskirts': {'AAS': (16, 68, 129, 310, 364, 413, 1161),
+                      'Invasion': (16, 129, 198, 207, 230, 336, 364, 395, 413, 658, 754, 824, 902, 1000,
+                                   1161),
+                      'RAAS': (15, 16, 30, 63, 69, 70, 71, 72, 73, 74, 336, 339, 364, 395, 413, 525, 526, 527,
+                               528, 529, 530, 658, 753, 756, 825, 889, 942, 1002, 1047, 1161, 1163),
+                      'Seed': (83, 199, 481, 916, 919, 1156),
+                      'Skirmish': (79, 158, 217, 302, 337, 347, 357, 359, 402, 412, 415, 422, 444, 445, 446,
+                                   447, 439, 943, 999, 1136, 1162),
+                      'Territory Control': ()},
+ 'Yehorivka': {'AAS': (345, 541, 588, 634, 639, 1120, 1168, 1169, 1171, 1172, 1187, 1189, 1199),
+               'Destruction': (),
+               'Invasion': (31, 66, 139, 140, 141, 148, 343, 345, 351, 356, 541, 584, 588, 634, 639, 651, 780,
+                            781, 840, 842, 844, 877, 941, 955, 994, 1025, 1027, 1028, 1120, 1168, 1169, 1171,
+                            1187, 1188, 1189, 1197, 1198, 1199),
+               'RAAS': (26, 29, 31, 65, 139, 140, 141, 148, 343, 345, 351, 495, 505, 541, 584, 588, 634, 639,
+                        643, 677, 705, 706, 774, 777, 781, 840, 842, 844, 940, 955, 956, 994, 1026, 1028,
+                        1098, 1099, 1120, 1168, 1169, 1171, 1172, 1189, 1197, 1198, 1200),
+               'Skirmish': (79, 268, 320, 345, 378, 761, 774, 775, 776, 841, 843, 1009, 1120, 1169),
+               'Territory Control': ()}}

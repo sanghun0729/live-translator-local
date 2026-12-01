@@ -11,6 +11,7 @@ class ProfileTests(unittest.TestCase):
         engine = Engine.__new__(Engine)
         engine.profile = profile
         engine.rules = caption_rules
+        engine.map_name = engine.map_mode = None
         engine.radeon = True
         engine.asr = Mock()
         engine.asr.recognize.return_value = spoken
@@ -38,6 +39,35 @@ class ProfileTests(unittest.TestCase):
         engine = self.engine("military", "B T R.", "BTR.")
         self.assertEqual(engine.caption(None, "en", "ko"), ("B T R.", "BTR."))
         engine.tokenizer.encode.assert_called_once_with("BTR.", out_type=str)
+
+    def test_scoped_map_and_warning_metadata(self):
+        engine = self.engine("military", "We selected airport terminal.", "ZXQAZ를 선택했어요.")
+        engine.map_name, engine.map_mode = "Al Basrah", "AAS"
+        self.assertEqual(engine.caption(None, "en", "ko")[1], "Airport Terminal을 선택했어요.")
+        engine.tokenizer.decode.return_value = "ZXQA"
+        original, translated = engine.caption(None, "en", "ko")
+        self.assertIn(original, translated)
+        self.assertNotIn("ZXQ", translated)
+        self.assertIn("용어 복원 실패", engine.warnings)
+        engine.asr.recognize.return_value = "Copy that."
+        engine.caption(None, "en", "ko")
+        self.assertEqual(engine.warnings, ())
+
+    def test_negation_warning_preserves_model_text(self):
+        engine = self.engine("military", "Don't worry.", "걱정해요.")
+        self.assertEqual(engine.caption(None, "en", "ko")[1], "걱정해요.")
+        self.assertIn("부정/금지 표현 누락 의심", engine.warnings)
+
+    def test_verified_prefix_rechecks_half_once(self):
+        import numpy as np
+        samples = np.zeros(64000, dtype=np.float32)
+        prefix = "I like this new lobby."
+        engine = self.engine("military", "", "이 로비가 좋아요.")
+        engine.asr.recognize.side_effect = [prefix + " " + "hmm " * 15, (prefix, 8)]
+        self.assertEqual(engine.caption(samples, "en", "ko"), (prefix, "이 로비가 좋아요."))
+        self.assertTrue(engine.partial)
+        self.assertEqual(len(engine.asr.recognize.call_args.args[0]), 32000)
+        self.assertEqual(engine.asr.recognize.call_args.kwargs, {"with_tokens": True})
 
     def test_corrections_apply_only_to_successful_decodes(self):
         engine = self.engine("military", "My squad is here.", "내 팀이 여기 있어요.")

@@ -49,7 +49,7 @@ def wheel_bundle(temp, dist):
 
 
 def sbom(components, runtime, engine, app, exe):
-    revision = "6a724ad4569350b3af763a29afe4529adf9303c8"
+    revision = "f75eb88d6672c10c04210e6a461a2174b9eea2ed"
     components.append({"type": "library", "name": "improvement-translator", "version": revision,
                        "externalReferences": [{"type": "vcs", "url":
                            "https://github.com/sanghun0729/improvement-translator/tree/" + revision}]})

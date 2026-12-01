@@ -171,7 +171,8 @@ def listen(engine, selection, source, target, control):
             caption = engine.caption(samples, source, target)
             if caption:
                 emit("caption", original=caption[0], translation=caption[1], dropped=dropped,
-                     delay=round(time.monotonic() - clip["released_at"], 2))
+                     delay=round(time.monotonic() - clip["released_at"], 2),
+                     warnings=engine.warnings, partial=engine.partial)
     finally:
         stream.close()
 
@@ -186,6 +187,8 @@ def main():
     parser.add_argument("--benchmark", action="store_true", help="Measure full captions on bundled speech")
     parser.add_argument("--threads", type=int, choices=[1, 2, 3, 4], default=2)
     parser.add_argument("--profile", choices=PROFILES.values(), default="general")
+    parser.add_argument("--game-map")
+    parser.add_argument("--game-mode")
     parser.add_argument("--source", choices=LANGUAGES, default="en")
     parser.add_argument("--target", choices=LANGUAGES, default="ko")
     parser.add_argument("--input", default="null", help="JSON device reference")
@@ -214,14 +217,16 @@ def main():
         preview(json.loads(args.input), control)
         return
     start = time.monotonic()
-    engine = Engine(args.model, args.device, args.threads, profile=args.profile)
+    engine = Engine(args.model, args.device, args.threads, profile=args.profile,
+                    map_name=args.game_map, map_mode=args.game_mode)
     if args.benchmark:
         from benchmark import measure
         emit("benchmark", model=args.model, **measure(engine))
     elif args.file:
         ready = time.monotonic()
         caption = engine.caption(args.file, args.source, args.target)
-        emit("file", caption=caption, load=round(ready-start, 2), seconds=round(time.monotonic()-ready, 2))
+        emit("file", caption=caption, load=round(ready-start, 2), seconds=round(time.monotonic()-ready, 2),
+             warnings=engine.warnings, partial=engine.partial)
     else:
         listen(engine, json.loads(args.input), args.source, args.target, control)
 

@@ -37,7 +37,8 @@ def gpu_libraries():
 
 
 class Engine:
-    def __init__(self, model, device, threads, profile="general"):
+    def __init__(self, model, device, threads, profile="general", map_name=None, map_mode=None):
+        self.map_name, self.map_mode = map_name, map_mode
         self.profile = profile
         if profile == "military":
             import caption_rules
@@ -69,22 +70,46 @@ class Engine:
         self.mt = ctranslate2.Translator(str(path), device=mt_device, compute_type=precision,
                                         inter_threads=1, intra_threads=threads)
 
-    def caption(self, samples, source, target):
+    def transcribe(self, samples, source, *, count_tokens=False):
         if self.radeon:
-            original = self.asr.recognize(samples, source)
-        else:
-            segments, _ = self.asr.transcribe(samples, language=source, beam_size=1, best_of=1,
-                                              temperature=0, condition_on_previous_text=False,
-                                              without_timestamps=True, vad_filter=True,
-                                              vad_parameters={"min_speech_duration_ms": 160})
-            original = " ".join(seg.text.strip() for seg in segments).strip()
+            if count_tokens:
+                return self.asr.recognize(samples, source, with_tokens=True)
+            return self.asr.recognize(samples, source), 0
+        segments, _ = self.asr.transcribe(samples, language=source, beam_size=1, best_of=1,
+                                          temperature=0, condition_on_previous_text=False,
+                                          without_timestamps=True, vad_filter=True,
+                                          vad_parameters={"min_speech_duration_ms": 160})
+        segments = list(segments)
+        original = " ".join(seg.text.strip() for seg in segments).strip()
+        return original, sum(len(seg.tokens) for seg in segments) if count_tokens else 0
+
+    def caption(self, samples, source, target):
+        self.warnings = ()
+        self.partial = False
+        game_enko = self.profile == "military" and (source, target) == ("en", "ko")
+        if game_enko and isinstance(samples, (str, os.PathLike)):
+            from faster_whisper.audio import decode_audio
+            samples = decode_audio(str(samples), sampling_rate=16000)
+        original, _ = self.transcribe(samples, source)
         if not original:
             return None
         model_text = original
         if self.profile == "military":
-            item = self.rules.prepare(original, source, target, squad=True)
+            def verify_first_half():
+                try:
+                    return self.transcribe(samples[:len(samples)//2], source, count_tokens=True)
+                except (ValueError, RuntimeError):
+                    return None
+
+            item = self.rules.prepare(original, source, target, squad=True,
+                                      map_name=self.map_name, mode=self.map_mode,
+                                      audio_seconds=len(samples)/16000 if game_enko and samples is not None else 0,
+                                      verify_first_half=verify_first_half)
             if item is None:
                 return None
+            if item.verified_prefix:
+                original = item.verified_prefix
+                self.partial = True
             if item.direct_translation is not None:
                 return original, item.direct_translation
             model_text = item.model_text
@@ -98,5 +123,6 @@ class Engine:
             return original, "번역이 완결되지 않았습니다."
         text = self.tokenizer.decode(result[1:-1]).strip()
         if self.profile == "military":
-            text = self.rules.finish(model_text, text, source, target, squad=True).text
+            output = self.rules.finish(model_text, text, source, target, squad=True)
+            text, self.warnings = output.text, output.warnings
         return original, text

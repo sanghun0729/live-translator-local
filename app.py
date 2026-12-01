@@ -19,6 +19,7 @@ from caption_overlay import CaptionOverlay
 from capture.continuous import saved_detection
 from detection_dialog import DetectionDialog
 from engine import LANGUAGES, PROFILES
+from game_context import open_game_context, selected_context
 from models import ROOT, installed, requirements
 from model_manager import ModelManager
 
@@ -106,6 +107,9 @@ class App:
         self.threads = field(8, 1, 1, "CPU 스레드", "threads", ["1", "2", "3", "4"], "2")
         self.profile = field(10, 0, 2, "번역 모드", "profile", PROFILES, "일반")
         self.profile.bind("<<ComboboxSelected>>", self.save_profile)
+        self.game_button = ttk.Button(left, text="게임 지도 설정",
+                                      command=lambda: open_game_context(root, self.prefs, self.save_prefs))
+        self.game_button.grid(row=11, column=1, sticky="ew", padx=(0, 4))
         self.download = ttk.Button(left, text="모델 관리 · PC 테스트", command=self.install_models)
         self.download.grid(row=12, column=0, columnspan=2, sticky="ew", pady=(14, 0))
         for box in (self.model, self.device, self.input):
@@ -168,6 +172,13 @@ class App:
         idle = not self.process and not self.busy
         for box in self.fields:
             box.configure(state="readonly" if idle else "disabled")
+        if PROFILES[self.profile.get()] == "military":
+            self.profile.grid_configure(columnspan=1)
+            self.game_button.grid()
+            self.game_button.configure(state="normal" if idle else "disabled")
+        else:
+            self.game_button.grid_remove()
+            self.profile.grid_configure(columnspan=2)
         self.refresh.configure(state="normal" if idle and self.base_ready else "disabled")
         self.detect_button.configure(state="disabled" if self.busy else "normal")
         self.download.configure(state="normal" if idle and self.engine_ready() else "disabled")
@@ -289,7 +300,8 @@ class App:
 
     def install_models(self):
         ModelManager(self.root, DEVICES[self.device.get()], self.device.get(), int(self.threads.get()),
-                     self.model.get(), self.apply_model, self.connect_models, PROFILES[self.profile.get()])
+                     self.model.get(), self.apply_model, self.connect_models, PROFILES[self.profile.get()],
+                     self.game_args())
         self.root.after(150, self.follow_model_window)
 
     def apply_model(self, model):
@@ -380,6 +392,15 @@ class App:
     def save_profile(self, event):
         self.prefs["profile"] = self.profile.get()
         self.save_prefs()
+        self.controls()
+
+    def game_args(self):
+        if PROFILES[self.profile.get()] != "military":
+            return ()
+        name, mode = selected_context(self.prefs)
+        if name is None:
+            return ()
+        return ("--game-map", name, "--game-mode", mode) if mode else ("--game-map", name)
 
     def follow_model_window(self):
         if self.root.grab_current() is not None:
@@ -454,7 +475,7 @@ class App:
         cmd = [sys.executable, "-u", "worker.py", "--gui-session", "--model", model, "--device", DEVICES[self.device.get()],
                "--threshold", str(detection.threshold), "--silence-seconds", str(detection.silence_seconds),
                "--source", LANG[source], "--target", LANG[target], "--threads", self.threads.get(),
-               "--input", json.dumps(self.options[label]), "--profile", PROFILES[self.profile.get()]]
+               "--input", json.dumps(self.options[label]), "--profile", PROFILES[self.profile.get()], *self.game_args()]
         self.prefs.update(source=source, target=target, model=model, input=label,
                           device=self.device.get(), threads=self.threads.get(), profile=self.profile.get())
         if not self.save_prefs():
@@ -561,8 +582,15 @@ class App:
                 self.show_overlay()
             elif kind == "caption":
                 self.original.set(event["original"])
-                self.subtitle.set(event["translation"])
-                self.status.set(f"듣는 중 · 발화 종료 후 {event['delay']:.2f}초 · 밀려서 건너뛴 발화 {event['dropped']}개")
+                labels = []
+                if event.get("partial"):
+                    labels.append("일부 인식")
+                warnings = event.get("warnings", ())
+                if warnings:
+                    labels.append("번역 확인 필요")
+                self.subtitle.set(" · ".join([*labels, event["translation"]]))
+                status = f"듣는 중 · 발화 종료 후 {event['delay']:.2f}초 · 밀려서 건너뛴 발화 {event['dropped']}개"
+                self.status.set(" / ".join(warnings) + "\n" + status if warnings else status)
             elif kind in ("status", "error"):
                 self.status.set(event["message"])
                 if kind == "error" and owner:

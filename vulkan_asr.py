@@ -91,6 +91,7 @@ void *whisper_init_from_file_with_params(const char *, context_params);
 void whisper_free(void *);
 int whisper_full(void *, full_params, const float *, int);
 int whisper_full_n_segments(void *);
+int whisper_full_n_tokens(void *, int);
 const char *whisper_full_get_segment_text(void *, int);
 void whisper_log_set(void (*)(int, const char *, void *), void *);
 """
@@ -153,7 +154,7 @@ class RadeonWhisper:
         self.params.temperature_inc = 0
         self.params.greedy.best_of = 1
 
-    def recognize(self, samples, language):
+    def recognize(self, samples, language, *, with_tokens=False):
         import numpy as np
         from faster_whisper.audio import decode_audio
         from faster_whisper.vad import VadOptions, get_speech_timestamps
@@ -163,12 +164,16 @@ class RadeonWhisper:
         samples = np.ascontiguousarray(samples, dtype="float32")
         spans = get_speech_timestamps(samples, VadOptions(min_speech_duration_ms=160))
         if not spans:
-            return ""
+            return ("", 0) if with_tokens else ""
         data = np.concatenate([samples[s["start"]:s["end"]] for s in spans])
         lang = self.ffi.new("char[]", language.encode())
         self.params.language = lang
         code = self.native.whisper_full(self.ctx, self.params, self.ffi.from_buffer("float[]", data), len(data))
         if code:
             raise RuntimeError(f"Radeon 음성 인식 실패 (whisper.cpp {code})")
-        return " ".join(self.ffi.string(self.native.whisper_full_get_segment_text(self.ctx, i)).decode().strip()
-                        for i in range(self.native.whisper_full_n_segments(self.ctx))).strip()
+        segments = range(self.native.whisper_full_n_segments(self.ctx))
+        text = " ".join(self.ffi.string(self.native.whisper_full_get_segment_text(self.ctx, i)).decode().strip()
+                        for i in segments).strip()
+        if with_tokens:
+            return text, sum(self.native.whisper_full_n_tokens(self.ctx, i) for i in segments)
+        return text

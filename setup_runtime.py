@@ -2,6 +2,8 @@
 from collections import deque
 from importlib import metadata
 import os
+import site
+import sysconfig
 from pathlib import Path
 import subprocess
 import sys
@@ -82,6 +84,10 @@ def install_engine(cuda, notify):
                             notify(label + (" · 파일 배치 중…" if line.startswith("Installing") else " · " + line.split()[1][:70]))
                     if proc.wait():
                         raise RuntimeError(label + " 실패\n" + "\n".join(tail)[-900:])
+            # On first launch the private runtime has no site-packages directory yet.
+            purelib = sysconfig.get_path("purelib")
+            if purelib not in sys.path and Path(purelib).is_dir():
+                site.addsitedir(purelib)
         finally:
             lock.seek(0)
             msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)

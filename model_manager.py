@@ -24,9 +24,9 @@ def approval_text(plan):
     return "\n".join(lines) + f"\n\n예상 다운로드 합계  {volume(total)}\n다운로드를 진행할까요?"
 
 
-def test_one(size, device, threads, cancel):
+def test_one(size, device, threads, cancel, profile="general"):
     cmd = [sys.executable, "-u", "worker.py", "--gui-session", "--benchmark", "--model", size,
-           "--device", device, "--threads", str(threads)]
+           "--device", device, "--threads", str(threads), "--profile", profile]
     flags = subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS
     with subprocess.Popen(cmd, cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE, creationflags=flags) as proc:
         deadline = time.monotonic() + 300
@@ -52,7 +52,8 @@ def test_one(size, device, threads, cancel):
 
 
 class ModelManager:
-    def __init__(self, parent, device, device_label, threads, selected, apply, connect=None):
+    def __init__(self, parent, device, device_label, threads, selected, apply, connect=None, profile="general"):
+        self.profile = profile
         self.win = win = tk.Toplevel(parent)
         win.title("모델 관리 및 PC 테스트")
         win.transient(parent)
@@ -201,7 +202,7 @@ class ModelManager:
                         raise InterruptedError("테스트를 취소했습니다.")
                     status(f"{size} 모델 로딩 · 예열 1회, 측정 3회 진행 중…")
                     try:
-                        result = test_one(size, self.device, self.threads, self.cancel)
+                        result = test_one(size, self.device, self.threads, self.cancel, self.profile)
                     except InterruptedError:
                         raise
                     except Exception as exc:

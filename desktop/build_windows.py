@@ -49,6 +49,10 @@ def wheel_bundle(temp, dist):
 
 
 def sbom(components, runtime, engine, app, exe):
+    revision = "6a724ad4569350b3af763a29afe4529adf9303c8"
+    components.append({"type": "library", "name": "improvement-translator", "version": revision,
+                       "externalReferences": [{"type": "vcs", "url":
+                           "https://github.com/sanghun0729/improvement-translator/tree/" + revision}]})
     for file in (runtime, engine, app, exe):
         components.append({"type":"file", "name":file.name, "version":VERSION,
                            "hashes":[{"alg":"SHA-256","content":file_hash(file)}]})

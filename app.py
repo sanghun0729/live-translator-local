@@ -14,7 +14,8 @@ import setup_runtime
 import updates
 import models
 
-from engine import LANGUAGES
+from caption_overlay import CaptionOverlay
+from engine import LANGUAGES, PROFILES
 from models import ROOT, installed, requirements
 from model_manager import ModelManager
 
@@ -96,8 +97,10 @@ class App:
         self.device = field(6, 0, 2, "연산 장치", "device", DEVICES, "CPU")
         self.model = field(8, 0, 1, "음성 인식 모델", "model", ["tiny", "base", "small"], "tiny")
         self.threads = field(8, 1, 1, "CPU 스레드", "threads", ["1", "2", "3", "4"], "2")
+        self.profile = field(10, 0, 2, "번역 모드", "profile", PROFILES, "일반")
+        self.profile.bind("<<ComboboxSelected>>", self.save_profile)
         self.download = ttk.Button(left, text="모델 관리 · PC 테스트", command=self.install_models)
-        self.download.grid(row=10, column=0, columnspan=2, sticky="ew", pady=(14, 0))
+        self.download.grid(row=12, column=0, columnspan=2, sticky="ew", pady=(14, 0))
         for box in (self.model, self.device, self.input):
             box.bind("<<ComboboxSelected>>", lambda _: self.controls())
 
@@ -119,10 +122,16 @@ class App:
         original.pack(anchor="w")
         content.bind("<Configure>", lambda e: [label.configure(wraplength=max(150, e.width-4))
                                                 for label in (caption, original)])
-        self.overlay_button = tk.Button(card, text="별도 자막 창 열기", command=self.show_overlay, bg="#244450",
-                                       fg="white", activebackground="#315663", activeforeground="white",
-                                       relief="flat", padx=9, pady=4)
-        self.overlay_button.pack(anchor="w")
+        overlay_actions = tk.Frame(card, bg=NIGHT)
+        overlay_actions.pack(anchor="w")
+        button_style = dict(bg="#244450", fg="white", activebackground="#315663",
+                            activeforeground="white", relief="flat", padx=9, pady=4)
+        self.overlay_button = tk.Button(overlay_actions, text="오버레이 열기",
+                                        command=self.toggle_overlay, **button_style)
+        self.overlay_button.pack(side="left", padx=(0, 5))
+        self.edit_button = tk.Button(overlay_actions, text="위치·크기 편집",
+                                     command=self.edit_overlay, **button_style)
+        self.edit_button.pack(side="left")
         panel = tk.Frame(right, bg=PAPER, padx=16, pady=12)
         panel.grid(row=1, column=0, sticky="ew", pady=(10, 0))
         self.readiness = tk.StringVar()
@@ -272,7 +281,7 @@ class App:
 
     def install_models(self):
         ModelManager(self.root, DEVICES[self.device.get()], self.device.get(), int(self.threads.get()),
-                     self.model.get(), self.apply_model, self.connect_models)
+                     self.model.get(), self.apply_model, self.connect_models, PROFILES[self.profile.get()])
         self.root.after(150, self.follow_model_window)
 
     def apply_model(self, model):
@@ -290,8 +299,18 @@ class App:
         models.MODELS = Path(chosen)
         os.environ["LIVE_TRANSLATOR_MODELS"] = chosen
         self.prefs["models_folder"] = chosen
-        PREFS.parent.mkdir(exist_ok=True, parents=True)
-        PREFS.write_text(json.dumps(self.prefs, ensure_ascii=False), encoding="utf-8")
+        self.save_prefs()
+
+    def save_prefs(self):
+        try:
+            PREFS.parent.mkdir(exist_ok=True, parents=True)
+            PREFS.write_text(json.dumps(self.prefs, ensure_ascii=False), encoding="utf-8")
+        except OSError as error:
+            self.status.set(f"설정 저장 실패 · {error}")
+
+    def save_profile(self, event):
+        self.prefs["profile"] = self.profile.get()
+        self.save_prefs()
 
     def follow_model_window(self):
         if self.root.grab_current() is not None:
@@ -300,18 +319,32 @@ class App:
             self.controls()
 
     def show_overlay(self):
-        if self.overlay is not None and self.overlay.winfo_exists():
-            self.overlay.lift()
-            return
-        self.overlay = tk.Toplevel(self.root)
-        self.overlay.title("실시간 자막")
-        self.overlay.attributes("-topmost", True)
-        self.overlay.configure(bg="#17202b")
-        label = tk.Label(self.overlay, textvariable=self.subtitle, bg="#17202b", fg="white",
-                         font=("Malgun Gothic", 16, "bold"), wraplength=580, padx=14, pady=9)
-        label.pack(fill="both", expand=True)
-        self.overlay.geometry("620x100")
-        label.bind("<Configure>", lambda event: label.configure(wraplength=max(60, event.width-30)))
+        if self.overlay is None:
+            self.overlay = CaptionOverlay(self.root, self.subtitle, self.prefs.get("overlay_rect"),
+                                          self.save_overlay_rect)
+            self.overlay_button.configure(text="오버레이 닫기")
+
+    def save_overlay_rect(self, rect):
+        self.prefs["overlay_rect"] = rect
+        self.save_prefs()
+
+    def hide_overlay(self):
+        if self.overlay is not None:
+            self.overlay.destroy()
+            self.overlay = None
+        self.overlay_button.configure(text="오버레이 열기")
+        self.edit_button.configure(text="위치·크기 편집")
+
+    def toggle_overlay(self):
+        if self.overlay is None:
+            self.show_overlay()
+        else:
+            self.hide_overlay()
+
+    def edit_overlay(self):
+        self.show_overlay()
+        self.overlay.set_locked(not self.overlay.locked)
+        self.edit_button.configure(text="위치·크기 편집" if self.overlay.locked else "오버레이 잠금")
 
     def show_specs(self):
         win = tk.Toplevel(self.root)
@@ -350,9 +383,9 @@ class App:
             return
         cmd = [sys.executable, "-u", "worker.py", "--gui-session", "--model", model, "--device", DEVICES[self.device.get()],
                "--source", LANG[source], "--target", LANG[target], "--threads", self.threads.get(),
-               "--input", json.dumps(self.options[label])]
+               "--input", json.dumps(self.options[label]), "--profile", PROFILES[self.profile.get()]]
         self.prefs.update(source=source, target=target, model=model, input=label,
-                          device=self.device.get(), threads=self.threads.get())
+                          device=self.device.get(), threads=self.threads.get(), profile=self.profile.get())
         try:
             PREFS.parent.mkdir(exist_ok=True, parents=True)
             PREFS.write_text(json.dumps(self.prefs, ensure_ascii=False), encoding="utf-8")
@@ -386,8 +419,7 @@ class App:
                 proc.wait()
             self.process = None
         self.controls()
-        if self.overlay is not None and self.overlay.winfo_exists():
-            self.overlay.destroy()
+        self.hide_overlay()
         self.status.set("중지됨 · 모델 메모리를 해제했습니다.")
 
     def close(self):

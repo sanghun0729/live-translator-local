@@ -5,6 +5,8 @@ from pathlib import Path
 
 from models import installed, model_dir, requirements
 
+PROFILES = {"일반": "general", "밀리터리 게임": "military"}
+
 LANGUAGES = {
     "en": ("영어", "eng_Latn"), "ko": ("한국어", "kor_Hang"),
     "ja": ("일본어", "jpn_Jpan"), "zh": ("중국어(간체)", "zho_Hans"),
@@ -35,7 +37,11 @@ def gpu_libraries():
 
 
 class Engine:
-    def __init__(self, model, device, threads):
+    def __init__(self, model, device, threads, profile="general"):
+        self.profile = profile
+        if profile == "military":
+            import caption_rules
+            self.rules = caption_rules
         configure(threads)
         for key in requirements(device, [model]):
             if not installed(key):
@@ -74,12 +80,23 @@ class Engine:
             original = " ".join(seg.text.strip() for seg in segments).strip()
         if not original:
             return None
+        model_text = original
+        if self.profile == "military":
+            item = self.rules.prepare(original, source, target, squad=True)
+            if item is None:
+                return None
+            if item.direct_translation is not None:
+                return original, item.direct_translation
+            model_text = item.model_text
         source_code = LANGUAGES[source][1]
         target_code = LANGUAGES[target][1]
-        tokens = [source_code, *self.tokenizer.encode(original, out_type=str), "</s>"]
+        tokens = [source_code, *self.tokenizer.encode(model_text, out_type=str), "</s>"]
         translated = self.mt.translate_batch([tokens], target_prefix=[[target_code]], beam_size=1,
                                              max_decoding_length=192, return_end_token=True)
         result = translated[0].hypotheses[0]
         if len(result) < 3 or result[0] != target_code or result[-1] != "</s>":
             return original, "번역이 완결되지 않았습니다."
-        return original, self.tokenizer.decode(result[1:-1]).strip()
+        text = self.tokenizer.decode(result[1:-1]).strip()
+        if self.profile == "military":
+            text = self.rules.finish(model_text, text, source, target, squad=True).text
+        return original, text

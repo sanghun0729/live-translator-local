@@ -6,7 +6,7 @@
     "component": {
       "type": "application",
       "name": "Live Translator Local",
-      "version": "0.2.0"
+      "version": "0.3.0"
     }
   },
   "components": [
@@ -347,9 +347,20 @@
       ]
     },
     {
+      "type": "library",
+      "name": "improvement-translator",
+      "version": "6a724ad4569350b3af763a29afe4529adf9303c8",
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/sanghun0729/improvement-translator/tree/6a724ad4569350b3af763a29afe4529adf9303c8"
+        }
+      ]
+    },
+    {
       "type": "file",
       "name": "python-win-x64.zip",
-      "version": "0.2.0",
+      "version": "0.3.0",
       "hashes": [
         {
           "alg": "SHA-256",
@@ -360,7 +371,7 @@
     {
       "type": "file",
       "name": "engine-win-x64.zip",
-      "version": "0.2.0",
+      "version": "0.3.0",
       "hashes": [
         {
           "alg": "SHA-256",
@@ -371,22 +382,22 @@
     {
       "type": "file",
       "name": "translator-app.zip",
-      "version": "0.2.0",
+      "version": "0.3.0",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "708fda23d7d4e565645d4647e058b24677bbcf81d2de884e44903b8995ca3b29"
+          "content": "136f4268f5e1d0c3237f9f5a35b706c4d2294a69c601dcd079ae70320ae5d44d"
         }
       ]
     },
     {
       "type": "file",
       "name": "LiveTranslatorLocal.exe",
-      "version": "0.2.0",
+      "version": "0.3.0",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "482520117975ca60c1a9f9d6038d29e4ddb838f5d92fa4e43e60a2f4b64e1fe8"
+          "content": "4e14ff2b172eadbcb1608a4367ed2d205aa04e5246d62fb150064a3fdedf5f96"
         }
       ]
     },

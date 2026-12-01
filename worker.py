@@ -6,7 +6,7 @@ import queue
 import threading
 import time
 
-from engine import Engine, LANGUAGES, configure
+from engine import Engine, LANGUAGES, PROFILES, configure
 
 
 def emit(kind, **values):
@@ -115,6 +115,7 @@ def main():
     parser.add_argument("--device", choices=["cpu", "cuda", "vulkan"], default="cpu")
     parser.add_argument("--benchmark", action="store_true", help="Measure full captions on bundled speech")
     parser.add_argument("--threads", type=int, choices=[1, 2, 3, 4], default=2)
+    parser.add_argument("--profile", choices=PROFILES.values(), default="general")
     parser.add_argument("--source", choices=LANGUAGES, default="en")
     parser.add_argument("--target", choices=LANGUAGES, default="ko")
     parser.add_argument("--input", default="null", help="JSON device reference")
@@ -134,7 +135,7 @@ def main():
         handle = msvcrt.get_osfhandle(sys.stdin.fileno())
         threading.Thread(target=watch_gui, args=(handle,), daemon=True).start()
     start = time.monotonic()
-    engine = Engine(args.model, args.device, args.threads)
+    engine = Engine(args.model, args.device, args.threads, profile=args.profile)
     if args.benchmark:
         from benchmark import measure
         emit("benchmark", model=args.model, **measure(engine))

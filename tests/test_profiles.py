@@ -10,6 +10,7 @@ class ProfileTests(unittest.TestCase):
     def engine(self, profile, spoken, raw="", target="ko"):
         engine = Engine.__new__(Engine)
         engine.profile = profile
+        engine.model = "tiny"
         engine.rules = caption_rules
         engine.map_name = engine.map_mode = None
         engine.radeon = True
@@ -67,7 +68,7 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual(engine.caption(samples, "en", "ko"), (prefix, "이 로비가 좋아요."))
         self.assertTrue(engine.partial)
         self.assertEqual(len(engine.asr.recognize.call_args.args[0]), 32000)
-        self.assertEqual(engine.asr.recognize.call_args.kwargs, {"with_tokens": True})
+        self.assertTrue(engine.asr.recognize.call_args.kwargs["with_tokens"])
 
     def test_corrections_apply_only_to_successful_decodes(self):
         engine = self.engine("military", "My squad is here.", "내 팀이 여기 있어요.")

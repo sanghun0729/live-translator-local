@@ -40,6 +40,7 @@ class Engine:
     def __init__(self, model, device, threads, profile="general", map_name=None, map_mode=None):
         self.map_name, self.map_mode = map_name, map_mode
         self.profile = profile
+        self.model = model
         if profile == "military":
             import caption_rules
             self.rules = caption_rules
@@ -70,12 +71,12 @@ class Engine:
         self.mt = ctranslate2.Translator(str(path), device=mt_device, compute_type=precision,
                                         inter_threads=1, intra_threads=threads)
 
-    def transcribe(self, samples, source, *, count_tokens=False):
+    def transcribe(self, samples, source, *, count_tokens=False, beam=1, prompt=None):
         if self.radeon:
-            if count_tokens:
-                return self.asr.recognize(samples, source, with_tokens=True)
-            return self.asr.recognize(samples, source), 0
-        segments, _ = self.asr.transcribe(samples, language=source, beam_size=1, best_of=1,
+            result = self.asr.recognize(samples, source, with_tokens=count_tokens, prompt=prompt)
+            return result if count_tokens else (result, 0)
+        segments, _ = self.asr.transcribe(samples, language=source, beam_size=beam, best_of=1,
+                                          initial_prompt=prompt,
                                           temperature=0, condition_on_previous_text=False,
                                           without_timestamps=True, vad_filter=True,
                                           vad_parameters={"min_speech_duration_ms": 160})
@@ -90,18 +91,27 @@ class Engine:
         if game_enko and isinstance(samples, (str, os.PathLike)):
             from faster_whisper.audio import decode_audio
             samples = decode_audio(str(samples), sampling_rate=16000)
-        original, _ = self.transcribe(samples, source)
+        beam = 3 if game_enko and self.model == "tiny" and not self.radeon else 1
+        original, _ = self.transcribe(samples, source, beam=beam)
         if not original:
             return None
         model_text = original
+        if game_enko:
+            import game_phrases
+            if samples is not None and game_phrases.HEARD_CUT.search(original):
+                try:
+                    retry, _ = self.transcribe(samples, source, beam=beam, prompt=game_phrases.ASR_CONTEXT)
+                except (RuntimeError, ValueError):
+                    retry = ""
+                model_text = game_phrases.confirmed_capture(original, retry)
         if self.profile == "military":
             def verify_first_half():
                 try:
-                    return self.transcribe(samples[:len(samples)//2], source, count_tokens=True)
+                    return self.transcribe(samples[:len(samples)//2], source, count_tokens=True, beam=beam)
                 except (ValueError, RuntimeError):
                     return None
 
-            item = self.rules.prepare(original, source, target, squad=True,
+            item = self.rules.prepare(model_text, source, target, squad=True,
                                       map_name=self.map_name, mode=self.map_mode,
                                       audio_seconds=len(samples)/16000 if game_enko and samples is not None else 0,
                                       verify_first_half=verify_first_half)
@@ -113,16 +123,47 @@ class Engine:
             if item.direct_translation is not None:
                 return original, item.direct_translation
             model_text = item.model_text
-        source_code = LANGUAGES[source][1]
-        target_code = LANGUAGES[target][1]
-        tokens = [source_code, *self.tokenizer.encode(model_text, out_type=str), "</s>"]
-        translated = self.mt.translate_batch([tokens], target_prefix=[[target_code]], beam_size=1,
-                                             max_decoding_length=192, return_end_token=True)
-        result = translated[0].hypotheses[0]
-        if len(result) < 3 or result[0] != target_code or result[-1] != "</s>":
-            return original, "번역이 완결되지 않았습니다."
-        text = self.tokenizer.decode(result[1:-1]).strip()
+        if game_enko:
+            parts = game_phrases.parts(model_text)
+            lines = [game_phrases.direct_idiom(part, model_text) for part in parts]
+            pending = [i for i, line in enumerate(lines) if line is None]
+            inputs = [game_phrases.model_english(parts[i]) for i in pending]
+            for i, decoded in zip(pending, self.decode_batch(inputs, source, target), strict=True):
+                if decoded is None and len(parts) == 1:
+                    return original, "번역이 완결되지 않았습니다."
+                if decoded is None or game_phrases.unreadable(decoded):
+                    self.warnings = ("번역 불명확 · 원문 확인",)
+                    if type(parts[i]) is not str:
+                        return original, original
+                    lines[i] = "[원문] " + parts[i]
+                else:
+                    lines[i] = game_phrases.korean_terms(parts[i], decoded)
+            text = " ".join(line + "." if i < len(lines)-1 and line[-1] not in ".!?。！？" else line
+                            for i, line in enumerate(lines))
+            if game_phrases.missing_capture_purpose(model_text, text):
+                self.warnings += ("거점 점령을 막는다는 의미 확인",)
+        else:
+            text, = self.decode_batch([model_text], source, target)
+            if text is None:
+                return original, "번역이 완결되지 않았습니다."
         if self.profile == "military":
             output = self.rules.finish(model_text, text, source, target, squad=True)
-            text, self.warnings = output.text, output.warnings
+            text = output.text
+            self.warnings += output.warnings
         return original, text
+
+    def decode_batch(self, texts, source, target):
+        if not texts:
+            return []
+        src, tgt = LANGUAGES[source][1], LANGUAGES[target][1]
+        inputs = [[src, *self.tokenizer.encode(text, out_type=str), "</s>"] for text in texts]
+        outputs = self.mt.translate_batch(inputs, target_prefix=[[tgt] for _ in inputs], beam_size=1,
+                                          max_decoding_length=192, return_end_token=True)
+        result = []
+        for output in outputs:
+            tokens = output.hypotheses[0]
+            if len(tokens) < 3 or tokens[0] != tgt or tokens[-1] != "</s>":
+                result.append(None)
+            else:
+                result.append(self.tokenizer.decode(tokens[1:-1]).strip())
+        return result

@@ -7,7 +7,12 @@ import sys
 import threading
 import tkinter as tk
 from pathlib import Path
-from tkinter import ttk
+from tkinter import filedialog, messagebox, ttk
+
+from appearance import BG, PAPER, INK, MUTED, SEA, MINT, NIGHT, FONT, theme
+import setup_runtime
+import updates
+import models
 
 from engine import LANGUAGES
 from models import ROOT, installed, requirements
@@ -22,7 +27,17 @@ class App:
     def __init__(self, root):
         self.root = root
         root.title("Live Translator Local")
-        root.minsize(610, 420)
+        theme(root)
+        root.iconbitmap(str(ROOT / "assets/app.ico"))
+        root.minsize(750, 565)
+        root.geometry(f"{min(900, root.winfo_screenwidth()-35)}x{min(585, root.winfo_screenheight()-90)}")
+        self.base_ready = setup_runtime.matches(setup_runtime.BASE)
+        self.cuda_ready = setup_runtime.matches(setup_runtime.NVIDIA)
+        self.checking = False
+        self.available = None
+        self.update_dialog_open = False
+        self.update_target = os.environ.get("LIVE_TRANSLATOR_EXE")
+        self.pending_refresh = False
         self.events = queue.SimpleQueue()
         self.process = None
         self.busy = False
@@ -37,53 +52,199 @@ class App:
         except (OSError, ValueError):
             prefs = {}
         self.prefs = prefs if isinstance(prefs, dict) else {}
-        pane = ttk.Frame(root, padding=18)
-        pane.pack(fill="both", expand=True)
-        pane.columnconfigure(1, weight=1)
+        saved_folder = self.prefs.get("models_folder")
+        if isinstance(saved_folder, str) and Path(saved_folder).is_dir():
+            models.MODELS = Path(saved_folder)
+            os.environ["LIVE_TRANSLATOR_MODELS"] = saved_folder
+        header = tk.Frame(root, bg=NIGHT, padx=22, pady=13)
+        header.pack(fill="x")
+        mark = tk.Canvas(header, width=31, height=31, bg=NIGHT, highlightthickness=0)
+        mark.pack(side="left", padx=(0, 10))
+        for x, height in enumerate((9, 18, 28, 20, 12)):
+            mark.create_line(3+x*6, 16-height/2, 3+x*6, 16+height/2, fill=MINT, width=3, capstyle="round")
+        tk.Label(header, text="Live Translator Local", bg=NIGHT, fg="white",
+                 font=("Segoe UI", 17, "bold")).pack(side="left")
+        self.update_button = tk.Button(header, text="v" + updates.VERSION + "   업데이트 확인", bg=NIGHT,
+                                      fg=MINT, activebackground=NIGHT, activeforeground="white", relief="flat",
+                                      command=lambda: self.check_updates(manual=True))
+        self.update_button.pack(side="right")
 
-        def field(row, title, key, values, default):
-            ttk.Label(pane, text=title).grid(row=row, column=0, sticky="w", pady=4, padx=(0, 12))
-            box = ttk.Combobox(pane, values=list(values), state="readonly")
+        body = tk.Frame(root, bg=BG, padx=16, pady=16)
+        body.pack(fill="both", expand=True)
+        body.rowconfigure(0, weight=1)
+        body.columnconfigure(0, weight=3)
+        body.columnconfigure(1, weight=4)
+        left = tk.Frame(body, bg=PAPER, padx=18, pady=14)
+        left.grid(row=0, column=0, sticky="nsew", padx=(0, 10))
+        left.columnconfigure(0, weight=1, uniform="settings")
+        left.columnconfigure(1, weight=1, uniform="settings")
+        ttk.Label(left, text="번역 설정", style="Heading.TLabel").grid(row=0,column=0,columnspan=2,sticky="w")
+        def field(row, column, span, title, key, values, default):
+            ttk.Label(left, text=title, foreground=MUTED).grid(row=row, column=column,
+                columnspan=span, sticky="w", pady=(8, 2), padx=(0, 4))
+            box = ttk.Combobox(left, values=list(values), state="readonly", width=12)
             saved = self.prefs.get(key)
             box.set(saved if saved in values else default)
-            box.grid(row=row, column=1, sticky="ew", pady=4)
+            box.grid(row=row+1, column=column, columnspan=span, sticky="ew", padx=(0, 4))
             self.fields.append(box)
             return box
+        self.input = field(1, 0, 2, "음성 입력", "input", [], "")
+        self.refresh = ttk.Button(left, text="장치 새로고침", command=self.refresh_devices)
+        self.refresh.grid(row=3, column=0, columnspan=2, sticky="w", pady=(5, 0))
+        self.source = field(4, 0, 1, "말하는 언어", "source", LANG, "영어")
+        self.target = field(4, 1, 1, "자막 언어", "target", LANG, "한국어")
+        self.device = field(6, 0, 2, "연산 장치", "device", DEVICES, "CPU")
+        self.model = field(8, 0, 1, "음성 인식 모델", "model", ["tiny", "base", "small"], "tiny")
+        self.threads = field(8, 1, 1, "CPU 스레드", "threads", ["1", "2", "3", "4"], "2")
+        self.download = ttk.Button(left, text="모델 관리 · PC 테스트", command=self.install_models)
+        self.download.grid(row=10, column=0, columnspan=2, sticky="ew", pady=(14, 0))
+        for box in (self.model, self.device, self.input):
+            box.bind("<<ComboboxSelected>>", lambda _: self.controls())
 
-        self.input = field(0, "음성 입력", "input", [], "")
-        self.refresh = ttk.Button(pane, text="장치 새로고침", command=self.refresh_devices)
-        self.refresh.grid(row=0, column=2, padx=(8, 0))
-        self.device = field(1, "연산 장치", "device", DEVICES, "CPU")
-        self.model = field(2, "음성 인식 모델", "model", ["tiny", "base", "small"], "tiny")
-        self.threads = field(3, "CPU 스레드", "threads", ["1", "2", "3", "4"], "2")
-        self.source = field(4, "말하는 언어", "source", LANG, "영어")
-        self.target = field(5, "자막 언어", "target", LANG, "한국어")
-        actions = ttk.Frame(pane)
-        actions.grid(row=6, column=0, columnspan=3, sticky="w", pady=10)
-        self.download = ttk.Button(actions, text="모델 관리 · PC 테스트", command=self.install_models)
-        self.go = ttk.Button(actions, text="자막 시작", command=self.start)
-        self.stop_button = ttk.Button(actions, text="중지", command=self.stop)
-        for button in (self.download, self.go, self.stop_button):
-            button.pack(side="left", padx=(0, 7))
-        ttk.Button(actions, text="자막 창", command=self.show_overlay).pack(side="left")
-        ttk.Button(actions, text="모델별 사양", command=self.show_specs).pack(side="left", padx=7)
-        ttk.Label(pane, textvariable=self.status, wraplength=560).grid(row=7, column=0, columnspan=3, sticky="w")
-        ttk.Separator(pane).grid(row=8, column=0, columnspan=3, sticky="ew", pady=12)
-        ttk.Label(pane, textvariable=self.original, wraplength=550).grid(row=9, column=0, columnspan=3, sticky="w")
-        ttk.Label(pane, textvariable=self.subtitle, font=("Malgun Gothic", 15, "bold"), wraplength=550).grid(
-            row=10, column=0, columnspan=3, sticky="w")
+        right = tk.Frame(body, bg=BG)
+        right.grid(row=0, column=1, sticky="nsew")
+        right.columnconfigure(0, weight=1)
+        right.rowconfigure(0, weight=1)
+        card = tk.Frame(right, bg=NIGHT, padx=20, pady=16)
+        card.grid(row=0, column=0, sticky="nsew")
+        tk.Label(card, text="실시간 자막", bg=NIGHT, fg=MINT,
+                 font=(FONT, 11, "bold")).pack(anchor="w")
+        content = tk.Frame(card, bg=NIGHT)
+        content.pack(fill="both", expand=True, pady=(16, 12))
+        caption = tk.Label(content, textvariable=self.subtitle, bg=NIGHT, fg="white", anchor="w",
+                           justify="left", font=(FONT, 17, "bold"), wraplength=315)
+        original = tk.Label(content, textvariable=self.original, bg=NIGHT, fg="#B4CCD1", anchor="w",
+                            justify="left", wraplength=315)
+        caption.pack(anchor="w", pady=(12, 4))
+        original.pack(anchor="w")
+        content.bind("<Configure>", lambda e: [label.configure(wraplength=max(150, e.width-4))
+                                                for label in (caption, original)])
+        self.overlay_button = tk.Button(card, text="별도 자막 창 열기", command=self.show_overlay, bg="#244450",
+                                       fg="white", activebackground="#315663", activeforeground="white",
+                                       relief="flat", padx=9, pady=4)
+        self.overlay_button.pack(anchor="w")
+        panel = tk.Frame(right, bg=PAPER, padx=16, pady=12)
+        panel.grid(row=1, column=0, sticky="ew", pady=(10, 0))
+        self.readiness = tk.StringVar()
+        ttk.Label(panel, textvariable=self.readiness, foreground=SEA, font=(FONT, 10, "bold")).pack(anchor="w")
+        info = ttk.Label(panel, textvariable=self.status, foreground=MUTED, wraplength=330)
+        info.pack(anchor="w", pady=(4, 7))
+        self.activity = ttk.Progressbar(panel, mode="indeterminate")
+        panel.bind("<Configure>", lambda e: info.configure(wraplength=max(170, e.width-32)))
+        actions = ttk.Frame(panel)
+        actions.pack(fill="x")
+        self.go = ttk.Button(actions, text="자막 시작", style="Primary.TButton", command=self.primary_action)
+        self.go.pack(side="left")
+        ttk.Button(actions, text="모델별 사양", command=self.show_specs).pack(side="right")
         self.controls()
         root.protocol("WM_DELETE_WINDOW", self.close)
         root.after(75, self.poll)
-        self.refresh_devices()
+        if self.base_ready:
+            self.refresh_devices()
+        elif "--setup" in sys.argv:
+            root.after(100, lambda: self.install_components(False))
+        else:
+            self.status.set("버튼을 눌러 이 PC에 번역 엔진을 설치하세요.")
+        if self.update_target:
+            root.after(500, self.check_updates)
 
     def controls(self):
         idle = not self.process and not self.busy
         for box in self.fields:
             box.configure(state="readonly" if idle else "disabled")
-        for button in (self.refresh, self.download, self.go):
-            button.configure(state="normal" if idle else "disabled")
-        self.stop_button.configure(state="normal" if self.process else "disabled")
+        self.refresh.configure(state="normal" if idle and self.base_ready else "disabled")
+        self.download.configure(state="normal" if idle and self.engine_ready() else "disabled")
+        self.update_button.configure(state="normal" if idle and not self.checking else "disabled")
+        self.go.configure(state="disabled" if self.busy else "normal")
+        device = DEVICES[self.device.get()]
+        if self.process:
+            action, state = "자막 중지", "음성 입력 연결됨"
+        elif not self.base_ready:
+            action, state = "번역 엔진 설치", "첫 실행 준비"
+        elif not self.engine_ready():
+            action, state = "NVIDIA 구성 요소 설치", "GPU 라이브러리 필요"
+        elif not all(installed(k) for k in requirements(device, [self.model.get()])):
+            action, state = "모델 설치", "선택한 모델 설치 필요"
+        else:
+            action, state = "자막 시작", "번역 준비 완료"
+        self.go.configure(text=action)
+        self.readiness.set(state)
+        if self.busy and not self.activity.winfo_manager():
+            self.activity.pack(fill="x", pady=(8, 0))
+            self.activity.start(24)
+        elif not self.busy and self.activity.winfo_manager():
+            self.activity.stop()
+            self.activity.pack_forget()
+
+    def engine_ready(self):
+        return self.base_ready and (DEVICES[self.device.get()] != "cuda" or self.cuda_ready)
+
+    def primary_action(self):
+        if self.process:
+            self.stop()
+        elif not self.engine_ready():
+            self.install_components(DEVICES[self.device.get()] == "cuda")
+        elif not all(installed(k) for k in requirements(DEVICES[self.device.get()], [self.model.get()])):
+            self.install_models()
+        else:
+            self.start()
+
+    def install_components(self, cuda):
+        if cuda and not messagebox.askyesno("NVIDIA 구성 요소 설치",
+                "CUDA 라이브러리를 내려받습니다. 예상 다운로드 용량은 약 1.37 GB입니다. 진행할까요?",
+                parent=self.root, default="no"):
+            return
+        self.status.set("번역 환경을 준비하는 중…")
+        def install():
+            setup_runtime.install_engine(cuda, lambda msg: self.events.put((None, {"kind":"status","message":msg})))
+            self.events.put((None, {"kind":"installed"}))
+        self.background(install)
+
+    def check_updates(self, manual=False):
+        if self.checking or self.update_dialog_open:
+            return
+        self.checking = True
+        self.controls()
+        def check():
+            try:
+                release = updates.latest()
+                event = {"kind":"release", "release":release, "manual":manual}
+            except Exception as exc:
+                event = {"kind":"release", "release":None, "manual":manual, "error":str(exc)}
+            self.events.put((None, event))
+        threading.Thread(target=check, daemon=True).start()
+
+    def offer_update(self):
+        release, self.available = self.available, None
+        self.update_dialog_open = True
+        win = tk.Toplevel(self.root)
+        win.title("프로그램 업데이트")
+        win.transient(self.root)
+        win.grab_set()
+        pane = ttk.Frame(win, padding=20)
+        pane.pack(fill="both", expand=True)
+        ttk.Label(pane, text="새 버전 " + release["tag"], style="Heading.TLabel").pack(anchor="w")
+        ttk.Label(pane, text=f"현재 v{updates.VERSION}   ·   설치 EXE {release['size']/1024:.0f} KiB",
+                  foreground=MUTED).pack(anchor="w", pady=(4, 10))
+        notes = tk.Text(pane, width=54, height=12, wrap="word", font=(FONT, 10), padx=10, pady=8)
+        notes.insert("1.0", release["notes"])
+        notes.configure(state="disabled")
+        notes.pack(fill="both", expand=True)
+        ttk.Label(pane, text="변경된 프로그램 파일은 기존 설치 폴더에 내려받습니다.", foreground=MUTED).pack(anchor="w", pady=5)
+        buttons = ttk.Frame(pane)
+        buttons.pack(fill="x", pady=(12, 0))
+        def dismiss():
+            self.update_dialog_open = False
+            win.destroy()
+        def accept():
+            dismiss()
+            def fetch():
+                staged = updates.stage_launcher(release, lambda msg: self.events.put((None, {"kind":"status","message":msg})))
+                self.events.put((None, {"kind":"restart", "target":str(staged)}))
+            self.background(fetch)
+        ttk.Button(buttons, text="나중에", command=dismiss).pack(side="left")
+        ttk.Button(buttons, text="업데이트하고 다시 시작", style="Primary.TButton", command=accept).pack(side="right")
+        win.protocol("WM_DELETE_WINDOW", dismiss)
 
     def background(self, job):
         self.busy = True
@@ -111,7 +272,32 @@ class App:
 
     def install_models(self):
         ModelManager(self.root, DEVICES[self.device.get()], self.device.get(), int(self.threads.get()),
-                     self.model.get(), self.model.set)
+                     self.model.get(), self.apply_model, self.connect_models)
+        self.root.after(150, self.follow_model_window)
+
+    def apply_model(self, model):
+        self.model.set(model)
+        self.controls()
+
+    def connect_models(self, parent):
+        chosen = filedialog.askdirectory(parent=parent, title="기존 모델이 담긴 models 폴더 선택",
+                                         mustexist=True)
+        if not chosen:
+            return
+        if not any((Path(chosen)/key/spec["revision"]).is_dir() for key, spec in models.CATALOG.items()):
+            messagebox.showinfo("모델 폴더", "이 앱의 모델 하위 폴더(tiny, nllb 등)가 있는 폴더를 선택하세요.", parent=parent)
+            return
+        models.MODELS = Path(chosen)
+        os.environ["LIVE_TRANSLATOR_MODELS"] = chosen
+        self.prefs["models_folder"] = chosen
+        PREFS.parent.mkdir(exist_ok=True, parents=True)
+        PREFS.write_text(json.dumps(self.prefs, ensure_ascii=False), encoding="utf-8")
+
+    def follow_model_window(self):
+        if self.root.grab_current() is not None:
+            self.root.after(250, self.follow_model_window)
+        else:
+            self.controls()
 
     def show_overlay(self):
         if self.overlay is not None and self.overlay.winfo_exists():
@@ -165,7 +351,7 @@ class App:
         cmd = [sys.executable, "-u", "worker.py", "--gui-session", "--model", model, "--device", DEVICES[self.device.get()],
                "--source", LANG[source], "--target", LANG[target], "--threads", self.threads.get(),
                "--input", json.dumps(self.options[label])]
-        self.prefs = dict(source=source, target=target, model=model, input=label,
+        self.prefs.update(source=source, target=target, model=model, input=label,
                           device=self.device.get(), threads=self.threads.get())
         try:
             PREFS.parent.mkdir(exist_ok=True, parents=True)
@@ -205,6 +391,9 @@ class App:
         self.status.set("중지됨 · 모델 메모리를 해제했습니다.")
 
     def close(self):
+        if self.busy:
+            self.status.set("진행 중인 작업이 끝나면 창을 닫을 수 있습니다.")
+            return
         self.stop()
         self.root.destroy()
 
@@ -214,11 +403,32 @@ class App:
             if owner is not None and owner is not self.process:
                 continue
             kind = event["kind"]
-            if kind == "devices":
+            if kind == "release":
+                self.checking = False
+                self.available = event["release"]
+                if event["manual"] and not self.available:
+                    self.status.set("업데이트 확인 실패 · " + event["error"] if "error" in event else "현재 최신 버전입니다.")
+                self.controls()
+            elif kind == "restart":
+                try:
+                    args = ["--upgrade", self.update_target] if self.update_target else []
+                    subprocess.Popen([event["target"], *args], cwd=Path(event["target"]).parent)
+                except OSError as exc:
+                    self.status.set(f"업데이트 실행 실패 · {exc}")
+                else:
+                    self.root.destroy()
+                    return
+            elif kind == "installed":
+                self.base_ready = setup_runtime.matches(setup_runtime.BASE)
+                self.cuda_ready = setup_runtime.matches(setup_runtime.NVIDIA)
+                self.pending_refresh = True
+            elif kind == "devices":
                 self.options = event["options"]
                 selected = self.input.get() or self.prefs.get("input", "")
                 self.input.configure(values=list(self.options))
                 self.input.set(selected if selected in self.options else "")
+                if not self.input.get() and not selected:
+                    self.input.set(event.get("default", ""))
                 self.status.set("입력 장치를 확인한 뒤 자막을 시작하세요.")
             elif kind == "ready":
                 self.status.set("듣는 중 · " + event["device"])
@@ -234,12 +444,17 @@ class App:
             elif kind == "done":
                 self.busy = False
                 self.controls()
+                if self.pending_refresh:
+                    self.pending_refresh = False
+                    self.refresh_devices()
             elif kind == "exit":
                 if self.subtitle.get() != "번역이 중단되었습니다.":
                     self.status.set(f"번역 작업 종료 (코드 {event['code']}). 장치와 모델 설치 상태를 확인하세요.")
                 owner.stdin.close()
                 self.process = None
                 self.controls()
+        if self.available and not self.process and not self.busy and self.root.grab_current() is None:
+            self.offer_update()
         self.root.after(100, self.poll)
 
 

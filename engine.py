@@ -30,7 +30,7 @@ def gpu_libraries():
         for name in ("cublas64_12.dll", "cudnn64_9.dll"):
             ctypes.WinDLL(name)
     except OSError as exc:
-        raise RuntimeError("CUDA 12/cuDNN 9 로드 실패. INSTALL-GPU.cmd 실행 후 NVIDIA 드라이버를 확인하세요.") from exc
+        raise RuntimeError("CUDA 라이브러리를 열 수 없습니다. NVIDIA 구성 요소와 그래픽 드라이버를 확인하세요.") from exc
     return handles
 
 

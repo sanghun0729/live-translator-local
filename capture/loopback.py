@@ -20,7 +20,7 @@ def load_backend():
         import pyaudiowpatch
         return pyaudiowpatch
     except ImportError as exc:
-        raise DeviceSelectionError("스피커 캡처 패키지가 없습니다. 클라이언트를 종료하고 START.cmd를 실행하세요.") from exc
+        raise DeviceSelectionError("번역 엔진을 설치한 뒤 장치를 새로고침하세요.") from exc
 
 
 def reference(info):
@@ -38,6 +38,16 @@ def list_devices():
     try:
         return [reference(info) for info in manager.get_loopback_device_info_generator()
                 if info.get("isLoopbackDevice") and info.get("maxInputChannels", 0) > 0]
+    finally:
+        manager.terminate()
+
+
+def default_label():
+    manager = load_backend().PyAudio()
+    try:
+        return device_label(reference(manager.get_default_wasapi_loopback()))
+    except (OSError, LookupError, ValueError):
+        return ""
     finally:
         manager.terminate()
 

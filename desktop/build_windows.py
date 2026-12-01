@@ -1,0 +1,140 @@
+"""Build the x64 single-file desktop distribution with stock CPython and Windows csc."""
+from pathlib import Path
+import hashlib
+import json
+import email
+import shutil
+import os
+import struct
+import subprocess
+import sys
+import tempfile
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[1]
+BASE = Path(sys.base_prefix)
+VERSION = (ROOT / "VERSION").read_text().strip()
+
+
+def pack(path, files):
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED, compresslevel=7) as bundle:
+        for name, file in sorted(files.items()):
+            info = zipfile.ZipInfo(name, (2020, 1, 1, 0, 0, 0))
+            bundle.writestr(info, file.read_bytes(), compress_type=zipfile.ZIP_DEFLATED)
+    return file_hash(path)
+
+
+def file_hash(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def wheel_bundle(temp, dist):
+    wheels = temp / "wheels"
+    subprocess.run([sys.executable, "-m", "pip", "download", "--only-binary=:all:", "--disable-pip-version-check",
+                    "-r", str(ROOT / "engine-lock.txt"), "-d", str(wheels)], check=True)
+    archive = dist / "engine-win-x64.zip"
+    components = []
+    with zipfile.ZipFile(archive, "w", zipfile.ZIP_STORED) as bundle:
+        for path in sorted(wheels.glob("*.whl")):
+            info = zipfile.ZipInfo(path.name, (2020, 1, 1, 0, 0, 0))
+            bundle.writestr(info, path.read_bytes())
+            with zipfile.ZipFile(path) as whl:
+                metadata = email.message_from_bytes(whl.read(next(n for n in whl.namelist() if n.endswith(".dist-info/METADATA"))))
+            name, version = metadata["Name"], metadata["Version"]
+            components.append({"type":"library", "name":name, "version":version,
+                               "purl":"pkg:pypi/" + name.lower().replace("_", "-") + "@" + version,
+                               "hashes":[{"alg":"SHA-256","content":file_hash(path)}]})
+    return archive, components
+
+
+def sbom(components, runtime, engine, app, exe):
+    for file in (runtime, engine, app, exe):
+        components.append({"type":"file", "name":file.name, "version":VERSION,
+                           "hashes":[{"alg":"SHA-256","content":file_hash(file)}]})
+    import tkinter
+    import ssl
+    import sqlite3
+    tk = tkinter.Tk()
+    tk.withdraw()
+    for name, version in [("CPython", sys.version.split()[0]), ("Tcl",tk.tk.call("info","patchlevel")),
+                          ("Tk",tk.tk.call("package","provide","Tk")), ("OpenSSL",ssl.OPENSSL_VERSION),
+                          ("SQLite",sqlite3.sqlite_version), ("pip (ensurepip)",__import__("ensurepip").version())]:
+        components.append({"type":"library","name":name,"version":str(version)})
+    tk.destroy()
+    dlls = runtime_files()
+    for name, path in sorted(dlls.items()):
+        if name.lower().endswith((".dll", ".pyd")):
+            components.append({"type":"file", "name":name, "hashes":[{"alg":"SHA-256","content":file_hash(path)}]})
+    for line in (ROOT/"requirements-nvidia.txt").read_text().splitlines():
+        name, version = line.split("==")
+        components.append({"type":"library","scope":"optional","name":name,"version":version,
+                           "purl":f"pkg:pypi/{name}@{version}"})
+    for key, data in json.loads((ROOT/"models.json").read_text(encoding="utf-8-sig")).items():
+        url = data.get("url") or f"https://huggingface.co/{data['repo']}/tree/{data['revision']}"
+        components.append({"type":"library" if key=="vulkan-runtime" else "machine-learning-model",
+                           "name":key, "version":data["revision"], "scope":"optional",
+                           "externalReferences":[{"type":"distribution","url":url}]})
+    bom = {"bomFormat":"CycloneDX", "specVersion":"1.6", "version":1,
+           "metadata":{"component":{"type":"application","name":"Live Translator Local","version":VERSION}},
+           "components":components}
+    out = ROOT / "sbom.cdx.json"
+    out.write_text(json.dumps(bom,indent=2,ensure_ascii=False)+"\n",encoding="utf-8")
+    shutil.copyfile(out,exe.parent/out.name)
+
+
+def runtime_files():
+    files = {name: BASE / name for name in ("LICENSE.txt", "python.exe", "pythonw.exe", "python3.dll", "python312.dll",
+                                             "vcruntime140.dll", "vcruntime140_1.dll")}
+    for folder in ("DLLs", "Lib", "tcl/tcl8", "tcl/tcl8.6", "tcl/tk8.6"):
+        for file in (BASE / folder).rglob("*"):
+            parts = file.relative_to(BASE).parts
+            if (not file.is_file() or {"__pycache__", "site-packages", "test", "tests", "idlelib"} & set(parts)
+                    or file.name.startswith("_test") or file.suffix in (".pyc", ".pdb")):
+                continue
+            files[file.relative_to(BASE).as_posix()] = file
+    # App-local MSVC runtime, used by the native inference wheels on clean Windows.
+    redist = Path(os.environ["ProgramFiles(x86)"]) / "Microsoft Visual Studio"
+    candidates = sorted(redist.glob("*/*/VC/Redist/MSVC/*/x64/Microsoft.VC*.CRT"))
+    if not candidates:
+        raise SystemExit("Install Visual Studio C++ Build Tools (x64 redistributable).")
+    for file in candidates[-1].glob("*.dll"):
+        files[file.name] = file
+    return files
+
+
+def main():
+    if sys.version_info[:2] != (3, 12) or struct.calcsize("P") != 8:
+        raise SystemExit("Use Windows CPython 3.12 x64.")
+    payload = {}
+    for pattern in ("*.py", "capture/*.py", "VERSION", "models.json", "requirements*.txt", "engine-lock.txt", "assets/*"):
+        for file in ROOT.glob(pattern):
+            if file.is_file():
+                payload[file.relative_to(ROOT).as_posix()] = file
+    dest = ROOT / "dist" / "LiveTranslatorLocal.exe"
+    dest.parent.mkdir(exist_ok=True)
+    csc = Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+    with tempfile.TemporaryDirectory() as tmp:
+        temp = Path(tmp)
+        runtime = dest.parent / "python-win-x64.zip"
+        app = dest.parent / "translator-app.zip"
+        engine, components = wheel_bundle(temp, dest.parent)
+        config = temp / "distribution.json"
+        config.write_text(json.dumps({"size":engine.stat().st_size,"sha256":file_hash(engine)}),encoding="utf-8")
+        payload["distribution.json"] = config
+        rid = pack(runtime, runtime_files())
+        aid = pack(app, payload)
+        source = (ROOT / "desktop/Launcher.cs").read_text(encoding="utf-8")
+        source = source.replace("@RUNTIME@", rid).replace("@APP@", aid).replace("@VERSION@", VERSION)
+        source = source.replace("@RUNTIMESIZE@", str(runtime.stat().st_size)).replace("@APPSIZE@", str(app.stat().st_size))
+        (temp / "Launcher.cs").write_text(source, encoding="utf-8-sig")
+        subprocess.run([str(csc), "/nologo", "/optimize+", "/target:winexe", "/platform:x64",
+                        "/r:System.Windows.Forms.dll", "/r:System.Drawing.dll", "/r:System.IO.Compression.dll",
+                        "/win32icon:" + str(ROOT / "assets/app.ico"),
+                        "/out:" + str(dest), str(temp / "Launcher.cs")], check=True)
+    sbom(components, runtime, engine, app, dest)
+    print(dest, dest.stat().st_size, hashlib.sha256(dest.read_bytes()).hexdigest())
+
+
+if __name__ == "__main__":
+    main()

@@ -122,7 +122,10 @@ def main():
     args = parser.parse_args()
     configure(args.threads)
     if args.devices:
-        emit("devices", options=devices())
+        options = devices()
+        from capture.loopback import default_label
+        label = default_label()
+        emit("devices", options=options, default=label if label in options else "")
         return
     if args.source == args.target:
         parser.error("서로 다른 입력 언어와 자막 언어를 선택하세요.")

@@ -9,7 +9,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 CATALOG = json.loads((ROOT / "models.json").read_text(encoding="utf-8-sig"))
-MODELS = ROOT / "models"
+MODELS = Path(os.environ.get("LIVE_TRANSLATOR_MODELS", ROOT / "models"))
 SIZES = ("tiny", "base", "small")
 
 

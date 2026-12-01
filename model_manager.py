@@ -52,7 +52,7 @@ def test_one(size, device, threads, cancel):
 
 
 class ModelManager:
-    def __init__(self, parent, device, device_label, threads, selected, apply):
+    def __init__(self, parent, device, device_label, threads, selected, apply, connect=None):
         self.win = win = tk.Toplevel(parent)
         win.title("모델 관리 및 PC 테스트")
         win.transient(parent)
@@ -64,9 +64,9 @@ class ModelManager:
         self.close_pending = False
         self.choice = None
         self.checked, self.states, self.scores, self.inputs = {}, {}, {}, []
-        frame = ttk.Frame(win, padding=16)
+        frame = ttk.Frame(win, padding=20)
         frame.pack(fill="both", expand=True)
-        ttk.Label(frame, text=f"{device_label}  ·  CPU {threads}스레드", font=("Malgun Gothic", 12, "bold")).grid(
+        ttk.Label(frame, text=f"{device_label}  ·  CPU {threads}스레드", font=("Malgun Gothic", 14, "bold")).grid(
             row=0, column=0, columnspan=5, sticky="w", pady=(0, 10))
         for col, title in enumerate(("사용할 모델", "형식", "전체 크기", "설치 상태 / 필요 용량", "테스트 결과")):
             ttk.Label(frame, text=title).grid(row=1, column=col, sticky="w", padx=6)
@@ -105,6 +105,18 @@ class ModelManager:
         ttk.Label(frame, textvariable=self.message, wraplength=620, justify="left").grid(
             row=9, column=0, columnspan=5, sticky="w")
         self.results = {}
+        if connect:
+            def choose_folder():
+                connect(win)
+                self.choice = None
+                self.results.clear()
+                for score in self.scores.values():
+                    score.set("—")
+                self.refresh()
+                self.controls(False)
+            button = ttk.Button(frame, text="기존 모델 폴더 연결", command=choose_folder)
+            button.grid(row=10, column=0, columnspan=5, sticky="w", pady=(12, 0))
+            self.inputs.append(button)
         self.refresh()
         self.controls(False)
         win.protocol("WM_DELETE_WINDOW", self.close)

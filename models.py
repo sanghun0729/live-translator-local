@@ -1,0 +1,65 @@
+"""Install pinned local model files. Inference only checks local paths."""
+import argparse
+import hashlib
+import json
+import os
+import tempfile
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+CATALOG = json.loads((ROOT / "models.json").read_text(encoding="utf-8-sig"))
+MODELS = ROOT / "models"
+
+
+def model_dir(key):
+    return MODELS / key / CATALOG[key]["revision"]
+
+
+def installed(key):
+    path = model_dir(key)
+    return all((path / name).is_file() and (path / name).stat().st_size == entry["bytes"]
+               for name, entry in CATALOG[key]["files"].items())
+
+
+def digest(entry):
+    if len(entry["digest"]) == 64:
+        return hashlib.sha256()
+    return hashlib.sha1(f"blob {entry['bytes']}\0".encode())
+
+
+def install(key, notify=print):
+    spec = CATALOG[key]
+    folder = model_dir(key)
+    folder.mkdir(parents=True, exist_ok=True)
+    for name, entry in spec["files"].items():
+        target = folder / name
+        notify(f"{key} · {name} ({entry['bytes'] / 1e6:.1f} MB)")
+        if target.is_file() and target.stat().st_size == entry["bytes"]:
+            with target.open("rb") as src:
+                if hashlib.file_digest(src, lambda: digest(entry)).hexdigest() == entry["digest"]:
+                    continue
+        url = f"https://huggingface.co/{spec['repo']}/resolve/{spec['revision']}/{name}"
+        h = digest(entry)
+        fd, tmp = tempfile.mkstemp(dir=folder, suffix=".part")
+        try:
+            with os.fdopen(fd, "wb") as output, urllib.request.urlopen(url, timeout=90) as src:
+                received = 0
+                while block := src.read(1024 * 1024):
+                    h.update(block)
+                    output.write(block)
+                    received += len(block)
+                    if received % (32 * 1024**2) == 0:
+                        notify(f"{key} · {name}  {100 * received / entry['bytes']:.0f}%")
+            if h.hexdigest() != entry["digest"] or received != entry["bytes"]:
+                raise ValueError(f"{key}/{name} 파일 검증 실패. 모델 설치를 다시 실행하세요.")
+            os.replace(tmp, target)
+        finally:
+            Path(tmp).unlink(missing_ok=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("models", choices=CATALOG, nargs="+")
+    for key in parser.parse_args().models:
+        install(key)

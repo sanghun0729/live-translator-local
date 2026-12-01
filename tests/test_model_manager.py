@@ -3,6 +3,7 @@ import tempfile
 import time
 import tkinter as tk
 import unittest
+import gc
 from pathlib import Path
 from unittest.mock import patch
 
@@ -37,6 +38,8 @@ class PlanningTests(unittest.TestCase):
 
 class ManagerFlowTests(unittest.TestCase):
     def setUp(self):
+        # Collect widgets from the previous test before starting a worker thread.
+        gc.collect()
         self.root = tk.Tk()
         self.root.withdraw()
         self.addCleanup(self.root.destroy)

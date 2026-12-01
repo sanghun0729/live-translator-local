@@ -5,6 +5,7 @@ import queue
 import subprocess
 import sys
 import threading
+import tempfile
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
@@ -15,6 +16,8 @@ import updates
 import models
 
 from caption_overlay import CaptionOverlay
+from capture.continuous import saved_detection
+from detection_dialog import DetectionDialog
 from engine import LANGUAGES, PROFILES
 from models import ROOT, installed, requirements
 from model_manager import ModelManager
@@ -43,6 +46,8 @@ class App:
         self.process = None
         self.busy = False
         self.options = {}
+        self.detection = None
+        self.preview = None
         self.overlay = None
         self.subtitle = tk.StringVar(value="음성을 기다리는 중")
         self.original = tk.StringVar()
@@ -91,7 +96,9 @@ class App:
             return box
         self.input = field(1, 0, 2, "음성 입력", "input", [], "")
         self.refresh = ttk.Button(left, text="장치 새로고침", command=self.refresh_devices)
-        self.refresh.grid(row=3, column=0, columnspan=2, sticky="w", pady=(5, 0))
+        self.refresh.grid(row=3, column=0, sticky="ew", padx=(0, 4), pady=(5, 0))
+        self.detect_button = ttk.Button(left, text="음성 감지 설정", command=self.open_detection)
+        self.detect_button.grid(row=3, column=1, sticky="ew", padx=(0, 4), pady=(5, 0))
         self.source = field(4, 0, 1, "말하는 언어", "source", LANG, "영어")
         self.target = field(4, 1, 1, "자막 언어", "target", LANG, "한국어")
         self.device = field(6, 0, 2, "연산 장치", "device", DEVICES, "CPU")
@@ -162,6 +169,7 @@ class App:
         for box in self.fields:
             box.configure(state="readonly" if idle else "disabled")
         self.refresh.configure(state="normal" if idle and self.base_ready else "disabled")
+        self.detect_button.configure(state="disabled" if self.busy else "normal")
         self.download.configure(state="normal" if idle and self.engine_ready() else "disabled")
         self.update_button.configure(state="normal" if idle and not self.checking else "disabled")
         self.go.configure(state="disabled" if self.busy else "normal")
@@ -301,12 +309,73 @@ class App:
         self.prefs["models_folder"] = chosen
         self.save_prefs()
 
-    def save_prefs(self):
+    def save_prefs(self, changes=None):
+        prefs = {**self.prefs, **(changes or {})}
+        temp_path = None
         try:
             PREFS.parent.mkdir(exist_ok=True, parents=True)
-            PREFS.write_text(json.dumps(self.prefs, ensure_ascii=False), encoding="utf-8")
+            with tempfile.NamedTemporaryFile(dir=PREFS.parent, delete=False, mode="w", encoding="utf-8") as out:
+                temp_path = Path(out.name)
+                json.dump(prefs, out, ensure_ascii=False)
+            os.replace(temp_path, PREFS)
+            self.prefs = prefs
+            return True
         except OSError as error:
             self.status.set(f"설정 저장 실패 · {error}")
+            return False
+        finally:
+            if temp_path:
+                temp_path.unlink(missing_ok=True)
+
+    def send_control(self, **values):
+        if self.process is not None:
+            try:
+                self.process.stdin.write((json.dumps(values) + "\n").encode())
+                self.process.stdin.flush()
+            except (OSError, ValueError):
+                return False
+            return True
+        return False
+
+    def open_detection(self):
+        if self.detection:
+            self.detection.lift()
+            return
+        label = self.input.get()
+        self.detection = DetectionDialog(self.root, saved_detection(self.prefs), label,
+                                         self.apply_detection, self.close_detection)
+        if self.process is not None:
+            if not self.send_control(meter=True):
+                self.detection.unavailable("번역 작업이 종료되었습니다.")
+        elif self.base_ready and label in self.options:
+            cmd = [sys.executable, "-u", "worker.py", "--gui-session", "--meter-only",
+                   "--input", json.dumps(self.options[label])]
+            try:
+                self.preview = subprocess.Popen(cmd, cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                                creationflags=subprocess.CREATE_NO_WINDOW)
+                self.read_worker(self.preview)
+            except OSError as error:
+                self.detection.unavailable(f"입력 레벨 확인 실패 · {error}")
+        else:
+            self.detection.unavailable("번역 엔진을 설치하고 음성 입력을 선택하면 레벨을 볼 수 있습니다.")
+
+    def apply_detection(self, settings):
+        if not self.save_prefs({"voice_threshold": settings.threshold, "voice_silence": settings.silence_seconds}):
+            messagebox.showerror("설정 저장", self.status.get(), parent=self.detection)
+            return
+        self.send_control(threshold=settings.threshold, silence=settings.silence_seconds)
+        self.close_detection()
+        self.status.set("음성 감지 설정을 적용했습니다.")
+
+    def close_detection(self):
+        if self.detection is None:
+            return
+        self.send_control(meter=False)
+        if self.preview is not None:
+            self.release_worker(self.preview)
+            self.preview = None
+        self.detection.destroy()
+        self.detection = None
 
     def save_profile(self, event):
         self.prefs["profile"] = self.profile.get()
@@ -381,14 +450,16 @@ class App:
         if not all(installed(key) for key in requirements(DEVICES[self.device.get()], [model])):
             self.status.set("‘모델 관리 · PC 테스트’에서 필요한 모델과 런타임을 설치하세요.")
             return
+        detection = saved_detection(self.prefs)
         cmd = [sys.executable, "-u", "worker.py", "--gui-session", "--model", model, "--device", DEVICES[self.device.get()],
+               "--threshold", str(detection.threshold), "--silence-seconds", str(detection.silence_seconds),
                "--source", LANG[source], "--target", LANG[target], "--threads", self.threads.get(),
                "--input", json.dumps(self.options[label]), "--profile", PROFILES[self.profile.get()]]
         self.prefs.update(source=source, target=target, model=model, input=label,
                           device=self.device.get(), threads=self.threads.get(), profile=self.profile.get())
+        if not self.save_prefs():
+            return
         try:
-            PREFS.parent.mkdir(exist_ok=True, parents=True)
-            PREFS.write_text(json.dumps(self.prefs, ensure_ascii=False), encoding="utf-8")
             proc = subprocess.Popen(cmd, cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                     creationflags=subprocess.BELOW_NORMAL_PRIORITY_CLASS | subprocess.CREATE_NO_WINDOW)
         except OSError as exc:
@@ -400,23 +471,30 @@ class App:
         self.subtitle.set("음성을 기다리는 중")
         self.status.set("로컬 모델을 불러오는 중…")
 
+        self.read_worker(proc)
+
+    def read_worker(self, proc):
         def read():
             try:
-                for line in proc.stdout:
-                    self.events.put((proc, json.loads(line)))
+                with proc.stdout:
+                    for line in proc.stdout:
+                        self.events.put((proc, json.loads(line)))
             finally:
                 self.events.put((proc, {"kind": "exit", "code": proc.wait()}))
         threading.Thread(target=read, daemon=True).start()
 
+    @staticmethod
+    def release_worker(proc):
+        proc.stdin.close()
+        try:
+            proc.wait(timeout=1)
+        except subprocess.TimeoutExpired:
+            proc.terminate()
+            proc.wait()
+
     def stop(self):
-        proc = self.process
-        if proc:
-            proc.stdin.close()
-            try:
-                proc.wait(timeout=1)
-            except subprocess.TimeoutExpired:
-                proc.terminate()
-                proc.wait()
+        if self.process:
+            self.release_worker(self.process)
             self.process = None
         self.controls()
         self.hide_overlay()
@@ -426,15 +504,31 @@ class App:
         if self.busy:
             self.status.set("진행 중인 작업이 끝나면 창을 닫을 수 있습니다.")
             return
+        self.close_detection()
         self.stop()
         self.root.destroy()
 
     def poll(self):
         while not self.events.empty():
             owner, event = self.events.get()
+            kind = event["kind"]
+            if owner is not None and owner is self.preview:
+                if kind == "level":
+                    self.detection.show_level(event["rms"])
+                elif kind == "error":
+                    self.detection.unavailable(event["message"])
+                elif kind == "exit":
+                    owner.stdin.close()
+                    self.preview = None
+                    if not event["code"] or not self.detection.preview_error:
+                        self.detection.unavailable("입력 장치 연결이 종료되었습니다.")
+                continue
             if owner is not None and owner is not self.process:
                 continue
-            kind = event["kind"]
+            if kind == "level":
+                if self.detection:
+                    self.detection.show_level(event["rms"])
+                continue
             if kind == "release":
                 self.checking = False
                 self.available = event["release"]
@@ -480,6 +574,8 @@ class App:
                     self.pending_refresh = False
                     self.refresh_devices()
             elif kind == "exit":
+                if self.detection:
+                    self.detection.unavailable("번역 입력 연결이 종료되었습니다.")
                 if self.subtitle.get() != "번역이 중단되었습니다.":
                     self.status.set(f"번역 작업 종료 (코드 {event['code']}). 장치와 모델 설치 상태를 확인하세요.")
                 owner.stdin.close()

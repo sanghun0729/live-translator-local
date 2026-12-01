@@ -31,6 +31,22 @@ class ContinuousSettings:
                    early_caption_split=enabled and (config.get("source_language"), config.get("target_language")) == ("en", "ko"))
 
 
+# Live desktop defaults, including the shorter game-caption latency.
+LIVE_DEFAULTS = ContinuousSettings(silence_seconds=0.5, max_seconds=8)
+
+
+def live_settings(threshold, silence):
+    return ContinuousSettings(threshold=threshold, silence_seconds=silence, max_seconds=LIVE_DEFAULTS.max_seconds)
+
+
+def saved_detection(prefs):
+    try:
+        return live_settings(prefs.get("voice_threshold", LIVE_DEFAULTS.threshold),
+                             prefs.get("voice_silence", LIVE_DEFAULTS.silence_seconds))
+    except (TypeError, ValueError, OverflowError):
+        return LIVE_DEFAULTS
+
+
 class SpeechSegmenter:
     FRAME_SECONDS = 0.02
 

@@ -7,13 +7,33 @@ import threading
 import time
 
 from engine import Engine, LANGUAGES, PROFILES, configure
+from capture.continuous import LIVE_DEFAULTS, SpeechSegmenter, live_settings
+
+_OUTPUT = threading.Lock()
 
 
 def emit(kind, **values):
-    print(json.dumps(dict(kind=kind, **values)), flush=True)
+    with _OUTPUT:
+        print(json.dumps(dict(kind=kind, **values)), flush=True)
 
 
-def watch_gui(handle):
+class CaptureControl:
+    def __init__(self, settings, meter=False):
+        self.settings = settings
+        self.meter = meter
+        self.level = None
+
+    def receive(self, line):
+        message = json.loads(line)
+        if "threshold" in message:
+            self.settings = live_settings(message["threshold"], message["silence"])
+        if "meter" in message:
+            self.meter = message["meter"] is True
+            if not self.meter:
+                self.level = None
+
+
+def watch_gui(handle, control=None):
     # Keep stdin available to native DLL initialization. GUI closure breaks the pipe.
     import ctypes
     import os
@@ -22,8 +42,22 @@ def watch_gui(handle):
     peek = ctypes.windll.kernel32.PeekNamedPipe
     peek.argtypes = [wintypes.HANDLE, wintypes.LPVOID, wintypes.DWORD,
                      wintypes.LPVOID, wintypes.LPVOID, wintypes.LPVOID]
-    while peek(handle, None, 0, None, None, None):
-        time.sleep(.25)
+    import sys
+    available = wintypes.DWORD()
+    pending = b""
+    while peek(handle, None, 0, None, ctypes.byref(available), None):
+        if control is not None:
+            if available.value:
+                pending += os.read(sys.stdin.fileno(), min(available.value, 4096))
+                while b"\n" in pending:
+                    line, pending = pending.split(b"\n", 1)
+                    try:
+                        control.receive(line)
+                    except (KeyError, TypeError, ValueError):
+                        emit("status", message="음성 감지 설정을 읽을 수 없습니다.")
+            if control.meter and control.level is not None:
+                emit("level", rms=control.level)
+        time.sleep(.12 if control and control.meter else .25)
     os._exit(0)
 
 
@@ -40,12 +74,52 @@ def devices():
     return options
 
 
-def listen(engine, selection, source, target):
-    import sounddevice as sd
-    from scipy.signal import resample_poly
-    from capture.continuous import ContinuousSettings, SpeechSegmenter
-    from capture.devices import resolve_device_index
+def open_input(selection, callback):
     from capture.loopback import LoopbackStream, is_loopback
+    if is_loopback(selection):
+        stream = LoopbackStream(selection, callback)
+        return stream, stream.rate
+    import sounddevice as sd
+    from capture.devices import resolve_device_index
+    index = resolve_device_index(sd, selection, "input")
+    rate = int(sd.query_devices(index, "input")["default_samplerate"])
+    stream = sd.InputStream(device=index, samplerate=rate, channels=1, dtype="float32",
+                            blocksize=round(rate * .02), callback=callback)
+    return stream, rate
+
+
+def preview(selection, control):
+    import numpy as np
+    from capture.loopback import is_loopback
+    errors = queue.SimpleQueue()
+
+    def measure(data, frames, timing, status):
+        if not frames:
+            if status:
+                errors.put(str(status))
+            return
+        samples = data[:, 0]
+        value = float(np.sqrt(np.mean(samples * samples)))
+        control.level = value if math.isfinite(value) else 0.0
+
+    stream, _ = open_input(selection, measure)
+    try:
+        stream.start()
+        while True:
+            try:
+                error = errors.get(timeout=.25)
+            except queue.Empty:
+                if not is_loopback(selection) and not stream.active:
+                    raise RuntimeError("입력 장치가 중지되었습니다.")
+                continue
+            raise RuntimeError(error)
+    finally:
+        stream.close()
+
+
+def listen(engine, selection, source, target, control):
+    from scipy.signal import resample_poly
+    from capture.loopback import is_loopback
 
     clips = queue.Queue(maxsize=1)
     errors = queue.SimpleQueue()
@@ -58,6 +132,7 @@ def listen(engine, selection, source, target):
                 errors.put(str(status))
                 return
             segmenter.reset()
+        segmenter.settings = control.settings
         for kind, clip in segmenter.feed(data[:, 0], time.monotonic()):
             if kind == "end":
                 try:
@@ -66,6 +141,8 @@ def listen(engine, selection, source, target):
                 except queue.Empty:
                     pass
                 clips.put_nowait(clip)
+        if control.meter:
+            control.level = segmenter.level
 
     def guarded_capture(data, frames, timing, status):
         try:
@@ -73,16 +150,9 @@ def listen(engine, selection, source, target):
         except Exception as exc:
             errors.put(str(exc))
 
-    if is_loopback(selection):
-        stream = LoopbackStream(selection, guarded_capture)
-        rate = stream.rate
-    else:
-        index = resolve_device_index(sd, selection, "input")
-        rate = int(sd.query_devices(index, "input")["default_samplerate"])
-        stream = sd.InputStream(device=index, samplerate=rate, channels=1, dtype="float32",
-                                blocksize=round(rate * .02), callback=guarded_capture)
+    stream, rate = open_input(selection, guarded_capture)
     try:
-        segmenter = SpeechSegmenter(rate, ContinuousSettings(silence_seconds=.5, max_seconds=8))
+        segmenter = SpeechSegmenter(rate, control.settings)
         divisor = math.gcd(rate, 16000)
         stream.start()
         emit("ready", device=engine.device_name)
@@ -119,6 +189,9 @@ def main():
     parser.add_argument("--source", choices=LANGUAGES, default="en")
     parser.add_argument("--target", choices=LANGUAGES, default="ko")
     parser.add_argument("--input", default="null", help="JSON device reference")
+    parser.add_argument("--meter-only", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--threshold", type=float, default=LIVE_DEFAULTS.threshold)
+    parser.add_argument("--silence-seconds", type=float, default=LIVE_DEFAULTS.silence_seconds)
     parser.add_argument("--file", help="Process a local test clip once")
     args = parser.parse_args()
     configure(args.threads)
@@ -130,10 +203,16 @@ def main():
         return
     if args.source == args.target:
         parser.error("서로 다른 입력 언어와 자막 언어를 선택하세요.")
+    control = CaptureControl(live_settings(args.threshold, args.silence_seconds), meter=args.meter_only)
     if args.gui_session:
         import msvcrt
         handle = msvcrt.get_osfhandle(sys.stdin.fileno())
-        threading.Thread(target=watch_gui, args=(handle,), daemon=True).start()
+        threading.Thread(target=watch_gui, args=(handle, control), daemon=True).start()
+    if args.meter_only:
+        if not args.gui_session:
+            parser.error("--meter-only requires --gui-session")
+        preview(json.loads(args.input), control)
+        return
     start = time.monotonic()
     engine = Engine(args.model, args.device, args.threads, profile=args.profile)
     if args.benchmark:
@@ -144,7 +223,7 @@ def main():
         caption = engine.caption(args.file, args.source, args.target)
         emit("file", caption=caption, load=round(ready-start, 2), seconds=round(time.monotonic()-ready, 2))
     else:
-        listen(engine, json.loads(args.input), args.source, args.target)
+        listen(engine, json.loads(args.input), args.source, args.target, control)
 
 
 if __name__ == "__main__":

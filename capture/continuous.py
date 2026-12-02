@@ -65,7 +65,7 @@ class SpeechSegmenter:
         self.chunks = []
         self.caption_boundary = None
         self.active, self.waiting_quiet = False, require_quiet
-        self.high_frames = self.quiet_frames = self.voice_frames = self.frames = 0
+        self.high_frames = self.quiet_frames = self.voice_frames = self.frames = self.below_start_frames = 0
         self.last_voice_frame, self.last_voice_at, self.level = 0, 0.0, 0.0
         if self.voice_detector is not None:
             self.voice_detector.reset()
@@ -109,11 +109,18 @@ class SpeechSegmenter:
             pause = self.quiet_frames * self.frame_seconds
             near_limit = duration >= self.settings.max_seconds * 0.8 and pause >= 0.12
             at_limit = (self.frames + 1) * self.frame_seconds > self.settings.max_seconds + 1e-9
+            if at_limit and not voice and self.voice_detector is None:
+                # A steady sound between the start and stop levels cannot start a new utterance.
+                if self.voice_frames * self.frame_seconds >= self.settings.min_speech_seconds - 1e-9:
+                    events.append(("end", self._segment("limit")))
+                self.reset()
+                continue
             if not quiet and (near_limit or at_limit):
                 events.append(("end", self._segment("pause" if near_limit else "limit")))
                 self.caption_boundary = None
                 self.chunks = []
                 self.frames = self.voice_frames = self.quiet_frames = 0
+                self.below_start_frames = 0
                 self.speech_started_at = ended_at - self.frame_seconds
                 events.append(("start", None))
             elif (self.settings.early_caption_split and self.caption_boundary is None and voice
@@ -127,6 +134,8 @@ class SpeechSegmenter:
                 self.quiet_frames += 1
             else:
                 self.quiet_frames = 0
+            self.below_start_frames = 0 if voice else self.below_start_frames + 1
+            if voice:
                 self.voice_frames += 1
                 self.last_voice_frame, self.last_voice_at = self.frames, ended_at
             if self.caption_boundary is not None:
@@ -141,7 +150,7 @@ class SpeechSegmenter:
                     self.speech_started_at = resumed
                     self.caption_boundary = None
                     events.append(("start", None))
-            if self.quiet_frames * self.frame_seconds >= self.settings.silence_seconds - 1e-9:
+            if self.below_start_frames * self.frame_seconds >= self.settings.silence_seconds - 1e-9:
                 if self.voice_frames * self.frame_seconds >= self.settings.min_speech_seconds - 1e-9:
                     events.append(("end", self._segment()))
                 else:

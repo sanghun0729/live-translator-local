@@ -3,7 +3,8 @@ import argparse
 import hashlib
 import json
 import os
-import tempfile
+import shutil
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -41,9 +42,7 @@ def model_dir(key):
 
 
 def installed(key):
-    path = model_dir(key)
-    return all((path / name).is_file() and (path / name).stat().st_size == entry["bytes"]
-               for name, entry in CATALOG[key]["files"].items())
+    return not needed(key)
 
 
 def digest(entry):
@@ -56,7 +55,11 @@ def needed(key, verify=False):
     missing = {}
     for name, entry in CATALOG[key]["files"].items():
         path = model_dir(key) / name
-        if path.is_file() and path.stat().st_size == entry["bytes"]:
+        try:
+            present = path.stat().st_size == entry["bytes"] and path.is_file()
+        except FileNotFoundError:
+            present = False
+        if present:
             if not verify:
                 continue
             with path.open("rb") as src:
@@ -64,6 +67,74 @@ def needed(key, verify=False):
                     continue
         missing[name] = entry["bytes"]
     return missing
+
+
+def download_file(url, target, entry, notify, cancelled):
+    import msvcrt
+
+    partial = target.with_name(target.name + ".part")
+    # A separate lock survives replacement of the completed file. Windows releases it on exit.
+    with target.with_name(target.name + ".lock").open("a+b") as lock:
+        lock.seek(0)
+        try:
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        except OSError as exc:
+            raise RuntimeError("다른 창에서 같은 모델을 설치 중입니다. 완료 후 다시 시도하세요.") from exc
+        size = entry["bytes"]
+
+        def valid(path):
+            if not path.is_file() or path.stat().st_size != size:
+                return False
+            with path.open("rb") as src:
+                return hashlib.file_digest(src, lambda: digest(entry)).hexdigest() == entry["digest"]
+
+        if valid(target):
+            return
+        offset = partial.stat().st_size if partial.exists() else 0
+        if offset >= size:
+            if valid(partial):
+                os.replace(partial, target)
+                return
+            partial.unlink()
+            offset = 0
+        if shutil.disk_usage(target.parent).free < size - offset:
+            raise OSError(f"모델 폴더의 여유 공간이 부족합니다. {size-offset:,}바이트를 확보한 뒤 다시 시도하세요.")
+        request = urllib.request.Request(url, headers={"Range": f"bytes={offset}-"} if offset else {})
+        try:
+            response = urllib.request.urlopen(request, timeout=90)
+        except urllib.error.HTTPError as exc:
+            if exc.code != 416 or not offset:
+                raise
+            exc.close()
+            response = urllib.request.urlopen(url, timeout=90)
+        expected_range = f"bytes {offset}-{size-1}/{size}"
+        if offset and response.status == 206 and response.headers.get("Content-Range") != expected_range:
+            response.close()
+            response = urllib.request.urlopen(url, timeout=90)
+            offset = 0
+        with response as src:
+            if src.status == 206:
+                if src.headers.get("Content-Range") != f"bytes {offset}-{size-1}/{size}":
+                    raise ValueError("다운로드 이어받기 범위를 확인할 수 없습니다. 다시 시도하세요.")
+            else:
+                offset = 0
+            received = offset
+            with partial.open("ab" if offset else "wb") as output:
+                while block := src.read(1024 * 1024):
+                    if cancelled():
+                        raise InterruptedError("다운로드를 중단했습니다. 다시 설치하면 이어받습니다.")
+                    if received + len(block) > size:
+                        raise ValueError("모델 파일이 예상 용량을 초과했습니다. 다시 시도하세요.")
+                    output.write(block)
+                    received += len(block)
+                    if received // (32 * 1024**2) != (received-len(block)) // (32 * 1024**2):
+                        notify(f"{target.name}  {100 * received / size:.0f}%")
+        if received != size:
+            raise OSError("모델 다운로드가 중단되었습니다. 연결을 확인하고 설치를 다시 누르세요.")
+        if not valid(partial):
+            partial.unlink()
+            raise ValueError("모델 파일 검증에 실패했습니다. 모델 설치를 다시 실행하세요.")
+        os.replace(partial, target)
 
 
 def install(key, notify=print, *, files=None, cancelled=lambda: False):
@@ -76,29 +147,8 @@ def install(key, notify=print, *, files=None, cancelled=lambda: False):
         entry = spec["files"][name]
         target = folder / name
         notify(f"{key} · {name} ({entry['bytes'] / 1e6:.1f} MB)")
-        if target.is_file() and target.stat().st_size == entry["bytes"]:
-            with target.open("rb") as src:
-                if hashlib.file_digest(src, lambda: digest(entry)).hexdigest() == entry["digest"]:
-                    continue
         url = spec.get("url") or f"https://huggingface.co/{spec['repo']}/resolve/{spec['revision']}/{name}"
-        h = digest(entry)
-        fd, tmp = tempfile.mkstemp(dir=folder, suffix=".part")
-        try:
-            with os.fdopen(fd, "wb") as output, urllib.request.urlopen(url, timeout=90) as src:
-                received = 0
-                while block := src.read(1024 * 1024):
-                    if cancelled():
-                        raise InterruptedError("취소했습니다.")
-                    h.update(block)
-                    output.write(block)
-                    received += len(block)
-                    if received % (32 * 1024**2) == 0:
-                        notify(f"{key} · {name}  {100 * received / entry['bytes']:.0f}%")
-            if h.hexdigest() != entry["digest"] or received != entry["bytes"]:
-                raise ValueError(f"{key}/{name} 파일 검증 실패. 모델 설치를 다시 실행하세요.")
-            os.replace(tmp, target)
-        finally:
-            Path(tmp).unlink(missing_ok=True)
+        download_file(url, target, entry, notify, cancelled)
 
 
 if __name__ == "__main__":

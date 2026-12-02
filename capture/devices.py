@@ -1,6 +1,25 @@
 """장치를 정확한 이름/호스트 API로 복원하고 오디오에는 숫자 ID만 전달한다."""
 
 
+import re
+
+
+def restored_input(options, label, previous=None):
+    if not isinstance(label, str):
+        return ""
+    if label in options:
+        return label
+    # Older versions stored the rendered label, including the temporary PortAudio index.
+    def name_only(value):
+        return re.sub(r"^(스피커 소리 · )?\[\d+\] ", r"\1", value, count=1)
+    if isinstance(previous, dict):
+        matches = [key for key, ref in options.items() if ref and all(
+            previous.get(field) == ref.get(field) for field in ("backend", "hostapi", "name"))]
+    else:
+        matches = [key for key in options if name_only(key) == name_only(label)]
+    return matches[0] if len(matches) == 1 else ""
+
+
 class DeviceSelectionError(ValueError):
     pass
 

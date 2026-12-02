@@ -57,10 +57,7 @@ def model_english(text):
 
 
 def parts(text):
-    # Preserve the upstream string subclass: its marker-to-name map belongs to
-    # the whole utterance. Do not divide abbreviations, initials or decimals.
-    if type(text) is not str:
-        return [text]
+    # The caller retains the original term map and restores markers after joining the sentences.
     return [s.strip() for s in re.split(
         r"(?<=[!?])\s+|(?<!\b[A-Za-z]\.)(?<!\bMr\.)(?<!\bDr\.)(?<!\bMrs\.)(?<=\.)\s+"
         r"|(?<=\bplan [a-z]\.)\s+|[,;]\s+(?=(?:this|it|that)(?:\s+(?:is|was)|['’]s)\s+all[\s-]+(?:or[\s-]+)?nothing\b)",

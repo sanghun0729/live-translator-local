@@ -20,7 +20,7 @@ def load_backend():
         import pyaudiowpatch
         return pyaudiowpatch
     except ImportError as exc:
-        raise DeviceSelectionError("번역 엔진을 설치한 뒤 장치를 새로고침하세요.") from exc
+        raise ImportError("스피커 입력용 PyAudioWPatch를 불러올 수 없습니다.") from exc
 
 
 def reference(info):

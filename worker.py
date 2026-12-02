@@ -3,6 +3,7 @@ import argparse
 import json
 import math
 import queue
+import sys
 import threading
 import time
 
@@ -68,11 +69,24 @@ def devices():
     from capture.devices import DeviceCatalog
 
     options = {}
-    for entry in loopback.list_devices():
-        options[loopback.device_label(entry)] = entry
-    catalog = DeviceCatalog(sd.query_devices(), sd.query_hostapis())
-    options.update(catalog.options("input"))
-    return options
+    errors = []
+    default = ""
+    try:
+        for entry in loopback.list_devices():
+            options[loopback.device_label(entry)] = entry
+        if options:
+            default = loopback.default_label()
+    except (OSError, RuntimeError, ValueError, LookupError) as exc:
+        errors.append("스피커 입력 · " + str(exc))
+    try:
+        catalog = DeviceCatalog(sd.query_devices(), sd.query_hostapis())
+        if catalog.available("input"):
+            options.update(catalog.options("input"))
+    except (sd.PortAudioError, OSError, RuntimeError, ValueError) as exc:
+        errors.append("마이크 입력 · " + str(exc))
+    if not options:
+        errors.insert(0, "사용 가능한 음성 입력이 없습니다. 장치를 연결하고 새로고침하세요.")
+    return dict(options=options, default=default if default in options else "", message=" / ".join(errors))
 
 
 def open_input(selection, callback):
@@ -178,8 +192,18 @@ def listen(engine, selection, source, target, control):
         stream.close()
 
 
+def failure_message(error, device):
+    reason = str(error)
+    detail = reason.lower()
+    if device == "cuda" and any(s in detail for s in ("out of memory", "cublas_status_alloc_failed",
+                                                       "cudnn_status_alloc_failed")):
+        return "GPU 메모리가 부족합니다. 게임의 그래픽 메모리 사용량을 줄이거나 더 작은 모델 또는 CPU를 선택하세요."
+    if device == "cuda" and ("driver version is insufficient" in detail or "no kernel image" in detail):
+        return "이 CUDA 엔진을 실행할 수 없습니다. NVIDIA 드라이버를 업데이트한 뒤 다시 시도하세요. 원인 · " + reason
+    return reason
+
+
 def main():
-    import sys
     parser = argparse.ArgumentParser()
     parser.add_argument("--devices", action="store_true")
     parser.add_argument("--gui-session", action="store_true", help=argparse.SUPPRESS)
@@ -198,12 +222,20 @@ def main():
     parser.add_argument("--silence-seconds", type=float, default=LIVE_DEFAULTS.silence_seconds)
     parser.add_argument("--file", help="Process a local test clip once")
     args = parser.parse_args()
+    try:
+        run(args)
+    except ImportError as error:
+        emit("error", repair_base=True, message="번역 엔진 파일을 불러올 수 없습니다. ‘번역 엔진 설치’로 복구하세요. 원인 · " + str(error))
+        raise SystemExit(1)
+    except Exception as error:
+        emit("error", message=failure_message(error, args.device))
+        raise SystemExit(1)
+
+
+def run(args):
     configure(args.threads)
     if args.devices:
-        options = devices()
-        from capture.loopback import default_label
-        label = default_label()
-        emit("devices", options=options, default=label if label in options else "")
+        emit("devices", **devices())
         return
     if args.source == args.target:
         parser.error("서로 다른 입력 언어와 자막 언어를 선택하세요.")
@@ -235,8 +267,4 @@ def main():
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except Exception as error:
-        emit("error", message=str(error))
-        raise SystemExit(1)
+    main()

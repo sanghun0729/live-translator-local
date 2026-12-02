@@ -25,9 +25,22 @@ internal static class Launcher {
     static string AppDir(string home) { return Path.Combine(home, "app", "@APP@".Substring(0,20)); }
     static bool Same(string a, string b) { return String.Equals(Path.GetFullPath(a), Path.GetFullPath(b), StringComparison.OrdinalIgnoreCase); }
 
-    static void Download(string name, string hash, long size, string target, Action<string> status) {
-        string entry = name.StartsWith("python") ? "pythonw.exe" : "app.py";
-        if (File.Exists(Path.Combine(target, ".complete")) && File.Exists(Path.Combine(target,entry))) return;
+    static bool Complete(string target, string hash, string[] required) {
+        string marker = Path.Combine(target, ".complete");
+        if (!File.Exists(marker) || File.ReadAllText(marker) != hash) return false;
+        foreach (var item in required) {
+            var fields = item.Split('|');
+            var file = new FileInfo(Path.Combine(target, fields[0]));
+            if (!file.Exists || file.Length != long.Parse(fields[1])) return false;
+        }
+        return true;
+    }
+
+    static readonly string[] RuntimeFiles = { @RUNTIMEFILES@ };
+    static readonly string[] AppFiles = { @APPFILES@ };
+
+    static void Download(string name, string hash, long size, string target, string[] required, Action<string> status) {
+        if (Complete(target, hash, required)) return;
         Directory.CreateDirectory(Path.GetDirectoryName(target));
         string temp = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
         string archive = temp + ".zip";
@@ -67,9 +80,26 @@ internal static class Launcher {
                     using (var output = File.Create(path)) input.CopyTo(output);
                 }
             }
-            File.WriteAllText(Path.Combine(temp, ".complete"), hash);
-            if (Directory.Exists(target)) Directory.Move(target, target + ".previous-" + Guid.NewGuid().ToString("N"));
-            Directory.Move(temp, target);
+            if (Directory.Exists(target)) {
+                // Preserve installed wheels in Lib/site-packages while repairing bundled files.
+                foreach (var file in Directory.GetFiles(temp, "*", SearchOption.AllDirectories)) {
+                    string dest = Path.Combine(target, file.Substring(temp.Length + 1));
+                    Directory.CreateDirectory(Path.GetDirectoryName(dest));
+                    if (File.Exists(dest)) {
+                        using (var sha = SHA256.Create())
+                        using (var old = File.OpenRead(dest))
+                        using (var fresh = File.OpenRead(file)) {
+                            if (old.Length == fresh.Length && Convert.ToBase64String(sha.ComputeHash(old)) ==
+                                Convert.ToBase64String(sha.ComputeHash(fresh))) continue;
+                        }
+                        File.Replace(file, dest, null);
+                    } else File.Move(file, dest);
+                }
+                AtomicText(Path.Combine(target, ".complete"), hash);
+            } else {
+                File.WriteAllText(Path.Combine(temp, ".complete"), hash);
+                Directory.Move(temp, target);
+            }
         } finally {
             if (File.Exists(archive)) File.Delete(archive);
             if (Directory.Exists(temp)) Directory.Delete(temp, true);
@@ -103,8 +133,8 @@ internal static class Launcher {
             string dest = Path.Combine(home, Filename);
             if (File.Exists(dest) && !Same(Source,dest) && FileVersionInfo.GetVersionInfo(dest).ProductName != "Live Translator Local")
                 throw new IOException("같은 이름의 파일이 있습니다. 다른 설치 폴더를 선택하세요.");
-            Download("python-win-x64.zip", "@RUNTIME@", @RUNTIMESIZE@L, Runtime(home), report);
-            Download("translator-app.zip", "@APP@", @APPSIZE@L, AppDir(home), report);
+            Download("python-win-x64.zip", "@RUNTIME@", @RUNTIMESIZE@L, Runtime(home), RuntimeFiles, report);
+            Download("translator-app.zip", "@APP@", @APPSIZE@L, AppDir(home), AppFiles, report);
             if (!Same(Source,dest)) {
                 string temp = dest + "." + Guid.NewGuid().ToString("N") + ".tmp";
                 try {
@@ -133,7 +163,7 @@ internal static class Launcher {
             if (known && !upgrade) {
                 string dest = Path.Combine(previous,Filename);
                 if (!Same(Source,dest)) { Process.Start(dest); return; }
-                if (File.Exists(Path.Combine(Runtime(previous),"pythonw.exe")) && File.Exists(Path.Combine(AppDir(previous),"app.py"))) {
+                if (Complete(Runtime(previous), "@RUNTIME@", RuntimeFiles) && Complete(AppDir(previous), "@APP@", AppFiles)) {
                     OpenApp(previous,false); return;
                 }
             }

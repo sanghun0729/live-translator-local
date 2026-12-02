@@ -126,9 +126,17 @@ def main():
         config = temp / "distribution.json"
         config.write_text(json.dumps({"size":engine.stat().st_size,"sha256":file_hash(engine)}),encoding="utf-8")
         payload["distribution.json"] = config
-        rid = pack(runtime, runtime_files())
+        runtime_payload = runtime_files()
+        rid = pack(runtime, runtime_payload)
         aid = pack(app, payload)
         source = (ROOT / "desktop/Launcher.cs").read_text(encoding="utf-8")
+        # Check the bootstrap files on launch without scanning installed model weights or wheels.
+        bootstrap = ("python.exe", "pythonw.exe", "python312.dll", "Lib/os.py",
+                     "Lib/encodings/__init__.py", "Lib/tkinter/__init__.py", "DLLs/_tkinter.pyd",
+                     "DLLs/tcl86t.dll", "DLLs/tk86t.dll", "tcl/tcl8.6/init.tcl", "tcl/tk8.6/tk.tcl")
+        for marker, files in (("@RUNTIMEFILES@", {n: runtime_payload[n] for n in bootstrap}), ("@APPFILES@", payload)):
+            entries = [json.dumps(f"{n}|{p.stat().st_size}") for n, p in sorted(files.items())]
+            source = source.replace(marker, ", ".join(entries))
         source = source.replace("@RUNTIME@", rid).replace("@APP@", aid).replace("@VERSION@", VERSION)
         source = source.replace("@RUNTIMESIZE@", str(runtime.stat().st_size)).replace("@APPSIZE@", str(app.stat().st_size))
         (temp / "Launcher.cs").write_text(source, encoding="utf-8-sig")

@@ -17,6 +17,7 @@ import models
 
 from caption_overlay import CaptionOverlay
 from capture.continuous import saved_detection
+from capture.devices import restored_input
 from detection_dialog import DetectionDialog
 from engine import LANGUAGES, PROFILES
 from game_context import open_game_context, selected_context
@@ -37,6 +38,7 @@ class App:
         root.minsize(750, 565)
         root.geometry(f"{min(900, root.winfo_screenwidth()-35)}x{min(585, root.winfo_screenheight()-90)}")
         self.base_ready = setup_runtime.matches(setup_runtime.BASE)
+        self.repair_base = False
         self.cuda_ready = setup_runtime.matches(setup_runtime.NVIDIA)
         self.checking = False
         self.available = None
@@ -91,7 +93,7 @@ class App:
                 columnspan=span, sticky="w", pady=(8, 2), padx=(0, 4))
             box = ttk.Combobox(left, values=list(values), state="readonly", width=12)
             saved = self.prefs.get(key)
-            box.set(saved if saved in values else default)
+            box.set(saved if isinstance(saved, str) and saved in values else default)
             box.grid(row=row+1, column=column, columnspan=span, sticky="ew", padx=(0, 4))
             self.fields.append(box)
             return box
@@ -224,13 +226,14 @@ class App:
             self.start()
 
     def install_components(self, cuda):
-        if cuda and not messagebox.askyesno("NVIDIA 구성 요소 설치",
+        if cuda and not self.cuda_ready and not messagebox.askyesno("NVIDIA 구성 요소 설치",
                 "CUDA 라이브러리를 내려받습니다. 예상 다운로드 용량은 약 1.37 GB입니다. 진행할까요?",
                 parent=self.root, default="no"):
             return
         self.status.set("번역 환경을 준비하는 중…")
         def install():
-            setup_runtime.install_engine(cuda, lambda msg: self.events.put((None, {"kind":"status","message":msg})))
+            setup_runtime.install_engine(cuda, lambda msg: self.events.put((None, {"kind":"status","message":msg})),
+                                         repair_base=self.repair_base)
             self.events.put((None, {"kind":"installed"}))
         self.background(install)
 
@@ -300,6 +303,8 @@ class App:
             result = subprocess.run([sys.executable, "worker.py", "--devices"], cwd=ROOT,
                                     stdout=subprocess.PIPE, creationflags=subprocess.CREATE_NO_WINDOW,
                                     timeout=30)
+            if not result.stdout.strip():
+                raise RuntimeError(f"오디오 장치를 확인할 수 없습니다 (종료 코드 {result.returncode}). 장치를 연결하고 다시 시도하세요.")
             event = json.loads(result.stdout)
             self.events.put((None, event))
         self.background(refresh)
@@ -485,7 +490,7 @@ class App:
                "--threshold", str(detection.threshold), "--silence-seconds", str(detection.silence_seconds),
                "--source", LANG[source], "--target", LANG[target], "--threads", self.threads.get(),
                "--input", json.dumps(self.options[label]), "--profile", PROFILES[self.profile.get()], *self.game_args()]
-        self.prefs.update(source=source, target=target, model=model, input=label,
+        self.prefs.update(source=source, target=target, model=model, input=label, input_ref=self.options[label],
                           device=self.device.get(), threads=self.threads.get(), profile=self.profile.get())
         if not self.save_prefs():
             return
@@ -508,7 +513,12 @@ class App:
             try:
                 with proc.stdout:
                     for line in proc.stdout:
-                        self.events.put((proc, json.loads(line)))
+                        try:
+                            event = json.loads(line)
+                        except (UnicodeDecodeError, ValueError):
+                            continue
+                        if isinstance(event, dict) and isinstance(event.get("kind"), str):
+                            self.events.put((proc, event))
             finally:
                 self.events.put((proc, {"kind": "exit", "code": proc.wait()}))
         threading.Thread(target=read, daemon=True).start()
@@ -576,16 +586,20 @@ class App:
                     return
             elif kind == "installed":
                 self.base_ready = setup_runtime.matches(setup_runtime.BASE)
+                self.repair_base = False
                 self.cuda_ready = setup_runtime.matches(setup_runtime.NVIDIA)
                 self.pending_refresh = True
             elif kind == "devices":
-                self.options = event["options"]
                 selected = self.input.get() or self.prefs.get("input", "")
+                previous = self.options.get(selected) if isinstance(selected, str) else None
+                if selected == self.prefs.get("input"):
+                    previous = previous or self.prefs.get("input_ref")
+                self.options = event["options"]
                 self.input.configure(values=list(self.options))
-                self.input.set(selected if selected in self.options else "")
+                self.input.set(restored_input(self.options, selected, previous))
                 if not self.input.get() and not selected:
                     self.input.set(event.get("default", ""))
-                self.status.set("입력 장치를 확인한 뒤 자막을 시작하세요.")
+                self.status.set(event.get("message") or "입력 장치를 확인한 뒤 자막을 시작하세요.")
             elif kind == "ready":
                 self.status.set("듣는 중 · " + event["device"])
                 self.show_overlay()
@@ -602,6 +616,10 @@ class App:
                 self.status.set(" / ".join(warnings) + "\n" + status if warnings else status)
             elif kind in ("status", "error"):
                 self.status.set(event["message"])
+                if event.get("repair_base"):
+                    self.repair_base = True
+                    self.base_ready = False
+                    self.controls()
                 if kind == "error" and owner:
                     self.subtitle.set("번역이 중단되었습니다.")
             elif kind == "done":
@@ -617,6 +635,7 @@ class App:
                     self.status.set(f"번역 작업 종료 (코드 {event['code']}). 장치와 모델 설치 상태를 확인하세요.")
                 owner.stdin.close()
                 self.process = None
+                self.hide_overlay()
                 self.controls()
         if self.available and not self.process and not self.busy and self.root.grab_current() is None:
             self.offer_update()

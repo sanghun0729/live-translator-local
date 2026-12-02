@@ -54,6 +54,11 @@ class ProfileTests(unittest.TestCase):
         engine.caption(None, "en", "ko")
         self.assertEqual(engine.warnings, ())
 
+    def test_map_label_keeps_second_sentence(self):
+        engine = self.engine("military", "We selected airport terminal. It was all or nothing.", "ZXQAZ를 선택했어요.")
+        engine.map_name, engine.map_mode = "Al Basrah", "AAS"
+        self.assertEqual(engine.caption(None, "en", "ko")[1], "Airport Terminal을 선택했어요. 모 아니면 도였어요.")
+
     def test_negation_warning_preserves_model_text(self):
         engine = self.engine("military", "Don't worry.", "걱정해요.")
         self.assertEqual(engine.caption(None, "en", "ko")[1], "걱정해요.")

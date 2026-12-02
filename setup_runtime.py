@@ -33,7 +33,7 @@ def matches(path):
     return True
 
 
-def install_engine(cuda, notify):
+def install_engine(cuda, notify, *, repair_base=False):
     import msvcrt
     python = Path(sys.executable).with_name("python.exe")
     # The lock spans both ensurepip and pip, including retries from another window.
@@ -46,7 +46,7 @@ def install_engine(cuda, notify):
         try:
             commands = [(["-m", "ensurepip", "--upgrade"], "Python 패키지 관리자 준비")]
             sources = []
-            if DIST.is_file() and not matches(BASE):
+            if DIST.is_file() and (repair_base or not matches(BASE)):
                 work = Path(stack.enter_context(tempfile.TemporaryDirectory(dir=sys.prefix)))
                 meta = json.loads(DIST.read_text(encoding="utf-8"))
                 meta["url"] = f"https://github.com/{REPO}/releases/download/v{VERSION}/engine-win-x64.zip"
@@ -60,10 +60,12 @@ def install_engine(cuda, notify):
                     bundle.extractall(work)
                 sources = ["--no-index", "--find-links", str(work)]
             for req in ([BASE, NVIDIA] if cuda else [BASE]):
-                if matches(req):
+                repair = req == BASE and repair_base
+                if not repair and matches(req):
                     continue
                 index = sources if req == BASE else ["--index-url", "https://pypi.org/simple"]
                 commands.append((["-m", "pip", "--isolated", "--disable-pip-version-check", "install", *index,
+                                  *(["--force-reinstall"] if repair else []),
                                   "--no-input", "--progress-bar", "off", "--only-binary=:all:", "-r", str(req)],
                                  "NVIDIA 라이브러리 설치" if req == NVIDIA else "번역 엔진 설치"))
             probe = "import ctranslate2, faster_whisper, numpy, onnxruntime, scipy.signal, pyaudiowpatch, sounddevice, sentencepiece"

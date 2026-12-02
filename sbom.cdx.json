@@ -6,7 +6,7 @@
     "component": {
       "type": "application",
       "name": "Live Translator Local",
-      "version": "0.7.2"
+      "version": "0.7.3"
     }
   },
   "components": [
@@ -360,7 +360,7 @@
     {
       "type": "file",
       "name": "python-win-x64.zip",
-      "version": "0.7.2",
+      "version": "0.7.3",
       "hashes": [
         {
           "alg": "SHA-256",
@@ -371,7 +371,7 @@
     {
       "type": "file",
       "name": "engine-win-x64.zip",
-      "version": "0.7.2",
+      "version": "0.7.3",
       "hashes": [
         {
           "alg": "SHA-256",
@@ -382,22 +382,22 @@
     {
       "type": "file",
       "name": "translator-app.zip",
-      "version": "0.7.2",
+      "version": "0.7.3",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "68ade2f52cf6dda9c1a428b17ca59da7e31059fb243f9137e051a02afe6af296"
+          "content": "f7061ed61530174d8de017de037276784243ca881b314b7fcb64cc69f4ebd454"
         }
       ]
     },
     {
       "type": "file",
       "name": "LiveTranslatorLocal.exe",
-      "version": "0.7.2",
+      "version": "0.7.3",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "e3daab8f3c1eed0d67b05baec3e5dc2b30527d32aae6241a099265c578dca79b"
+          "content": "d86e32bfefbdb642436f73446cc91854da9fde85b9e4277f1881e51fb6afe693"
         }
       ]
     },

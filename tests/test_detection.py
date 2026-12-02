@@ -29,6 +29,16 @@ class DetectionTests(unittest.TestCase):
                     self.assertIn("end", [k for k, _ in segmenter.feed(quiet, 1.5)])
                 self.assertEqual(segmenter.settings.max_seconds, 8)
 
+    def test_background_below_start_does_not_repeat_clips(self):
+        rate = 16000
+        segmenter = SpeechSegmenter(rate, LIVE_DEFAULTS)
+        for seconds, level, expected in ((.5, .04, 0), (20, .009, 1), (10, .009, 0)):
+            events = segmenter.feed(np.full(round(rate*seconds), level, dtype=np.float32), seconds)
+            clips = [clip for kind, clip in events if kind == "end"]
+            self.assertEqual(len(clips), expected)
+            if clips:
+                self.assertLess(len(clips[0]["samples"]), rate)
+
     def test_legacy_or_invalid_preferences_use_live_defaults(self):
         for prefs in [{}, {"voice_silence": None}, {"voice_threshold": float("nan")}]:
             self.assertEqual(saved_detection(prefs), LIVE_DEFAULTS)

@@ -148,8 +148,6 @@ class Engine:
                     return original, "번역이 완결되지 않았습니다."
                 if decoded is None or game_phrases.unreadable(decoded):
                     self.warnings = ("번역 불명확 · 원문 확인",)
-                    if type(parts[i]) is not str:
-                        return original, original
                     lines[i] = "[원문] " + parts[i]
                 else:
                     lines[i] = game_phrases.korean_terms(parts[i], decoded)

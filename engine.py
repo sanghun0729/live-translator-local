@@ -36,6 +36,19 @@ def gpu_libraries():
     return handles
 
 
+def compute_type(device, supported):
+    if device == "cpu":
+        if "int8" in supported:
+            return "int8"
+        raise RuntimeError("현재 CPU에서 번역 엔진의 INT8 연산을 사용할 수 없습니다.")
+    # CTranslate2 disables INT8 on SM 12.0 (e.g. RTX 5070).
+    for precision in ("int8_float16", "float16"):
+        if precision in supported:
+            return precision
+    raise RuntimeError("NVIDIA GPU에서 INT8/FP16 또는 FP16 연산을 사용할 수 없습니다. "
+                       "NVIDIA 드라이버를 확인하거나 CPU를 선택하세요.")
+
+
 class Engine:
     def __init__(self, model, device, threads, profile="general", map_name=None, map_mode=None):
         self.map_name, self.map_mode = map_name, map_mode
@@ -54,9 +67,9 @@ class Engine:
         from faster_whisper import WhisperModel
 
         mt_device = "cpu" if device == "vulkan" else device
-        precision = "int8" if mt_device == "cpu" else "int8_float16"
-        if precision not in ctranslate2.get_supported_compute_types(mt_device):
-            raise RuntimeError(f"선택 장치에서 {precision} 연산을 지원하지 않습니다. CPU를 선택하거나 드라이버를 확인하세요.")
+        if mt_device == "cuda" and ctranslate2.get_cuda_device_count() == 0:
+            raise RuntimeError("CUDA에서 NVIDIA GPU를 찾을 수 없습니다. NVIDIA 드라이버를 확인하세요.")
+        precision = compute_type(mt_device, ctranslate2.get_supported_compute_types(mt_device))
         self.radeon = device == "vulkan"
         if self.radeon:
             from vulkan_asr import RadeonWhisper
@@ -65,7 +78,7 @@ class Engine:
         else:
             self.asr = WhisperModel(str(model_dir(model)), device=device, compute_type=precision,
                                     cpu_threads=threads, num_workers=1, local_files_only=True)
-            self.device_name = device.upper()
+            self.device_name = "CUDA (FP16)" if precision == "float16" else device.upper()
         path = model_dir("nllb")
         self.tokenizer = sentencepiece.SentencePieceProcessor(model_file=str(path / "sentencepiece.bpe.model"))
         self.mt = ctranslate2.Translator(str(path), device=mt_device, compute_type=precision,

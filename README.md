@@ -31,8 +31,10 @@
 | 연산 장치 | 음성 인식 | 번역 | 실행 조건 |
 |---|---|---|---|
 | CPU | faster-whisper | CPU | SSE 4.1 이상 x64 CPU |
-| NVIDIA CUDA | faster-whisper | NVIDIA GPU | 호환 NVIDIA 드라이버와 INT8/FP16 연산 지원 GPU |
+| NVIDIA CUDA | faster-whisper | NVIDIA GPU | CUDA 12 호환 드라이버와 FP16 지원 GPU |
 | Radeon Vulkan | whisper.cpp | CPU | Vulkan을 지원하는 AMD GPU 및 드라이버 |
+
+NVIDIA 모드는 엔진이 지원하면 `int8_float16`을 사용합니다. RTX 5070처럼 엔진에서 INT8을 비활성화한 GPU에서는 음성 인식과 번역을 모두 FP16으로 실행합니다. 같은 모델도 FP16에서는 그래픽 메모리를 더 사용할 수 있습니다. [CTranslate2의 RTX 50 시리즈 연산 처리](https://github.com/OpenNMT/CTranslate2/pull/1937)
 
 Radeon 내장 그래픽도 사용할 수 있습니다. Ryzen 7 5800H의 Radeon 내장 GPU에서 tiny 모델로 4.11초짜리 영어 음성을 인식하고 CPU에서 한국어로 번역하는 데 예열 후 0.71초가 걸렸습니다. [whisper.cpp Vulkan 지원](https://github.com/ggml-org/whisper.cpp#vulkan-gpu-support) · [faster-whisper GPU 실행 조건](https://github.com/SYSTRAN/faster-whisper#gpu)
 

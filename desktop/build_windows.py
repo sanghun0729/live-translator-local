@@ -75,10 +75,16 @@ def sbom(components, runtime, engine, app, exe):
         components.append({"type":"library","scope":"optional","name":name,"version":version,
                            "purl":f"pkg:pypi/{name}@{version}"})
     for key, data in json.loads((ROOT/"models.json").read_text(encoding="utf-8-sig")).items():
-        url = data.get("url") or f"https://huggingface.co/{data['repo']}/tree/{data['revision']}"
-        components.append({"type":"library" if key=="vulkan-runtime" else "machine-learning-model",
+        url = data.get("source") or data.get("url") or f"https://huggingface.co/{data['repo']}/tree/{data['revision']}"
+        components.append({"type":"library" if key in ("vulkan-runtime","bergamot-wasm","bergamot-node") else "machine-learning-model",
                            "name":key, "version":data["revision"], "scope":"optional",
                            "externalReferences":[{"type":"distribution","url":url}]})
+        if "license" in data:
+            components[-1]["licenses"] = [{"license":{"id":data["license"]}}]
+            for name, entry in data["files"].items():
+                components.append({"type":"file", "name":key + "/" + name, "scope":"optional",
+                                   "hashes":[{"alg":"SHA-256", "content":entry["digest"]}],
+                                   "externalReferences":[{"type":"distribution","url":entry["url"]}]})
     bom = {"bomFormat":"CycloneDX", "specVersion":"1.6", "version":1,
            "metadata":{"component":{"type":"application","name":"Live Translator Local","version":VERSION}},
            "components":components}

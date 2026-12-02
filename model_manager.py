@@ -21,12 +21,16 @@ def volume(n):
 def approval_text(plan):
     lines = [f"{key}    {volume(sum(files.values()))}" for key, files in plan.items() if files]
     total = sum(sum(files.values()) for files in plan.values())
-    return "\n".join(lines) + f"\n\n예상 다운로드 합계  {volume(total)}\n다운로드를 진행할까요?"
+    disk = ""
+    if plan.get("bergamot-node"):
+        executable = CATALOG["bergamot-node"]["executable"]["bytes"]
+        disk = f"\n실행 파일 압축 해제 포함 필요 공간  {volume(total + executable)}"
+    return "\n".join(lines) + f"\n\n예상 다운로드 합계  {volume(total)}{disk}\n다운로드를 진행할까요?"
 
 
-def test_one(size, device, threads, cancel, profile="general", game_args=()):
+def test_one(size, device, threads, cancel, profile="general", game_args=(), translator="nllb"):
     cmd = [sys.executable, "-u", "worker.py", "--gui-session", "--benchmark", "--model", size,
-           "--device", device, "--threads", str(threads), "--profile", profile, *game_args]
+           "--device", device, "--threads", str(threads), "--profile", profile, "--translator", translator, *game_args]
     flags = subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS
     with subprocess.Popen(cmd, cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE, creationflags=flags) as proc:
         deadline = time.monotonic() + 300
@@ -53,8 +57,9 @@ def test_one(size, device, threads, cancel, profile="general", game_args=()):
 
 class ModelManager:
     def __init__(self, parent, device, device_label, threads, selected, apply, connect=None, profile="general",
-                 game_args=(), source="en"):
+                 game_args=(), source="en", translator="nllb"):
         self.sizes = available_models(device, source)
+        self.translator = translator
         self.game_args = game_args
         self.profile = profile
         self.win = win = tk.Toplevel(parent)
@@ -74,7 +79,7 @@ class ModelManager:
             row=0, column=0, columnspan=5, sticky="w", pady=(0, 10))
         for col, title in enumerate(("사용할 모델", "형식", "전체 크기", "설치 상태 / 필요 용량", "테스트 결과")):
             ttk.Label(frame, text=title).grid(row=1, column=col, sticky="w", padx=6)
-        keys = requirements(device, self.sizes)
+        keys = requirements(device, self.sizes, self.translator)
         for row, key in enumerate(keys, start=2):
             col = 0
             if row < 2 + len(self.sizes):
@@ -90,7 +95,8 @@ class ModelManager:
                 ttk.Label(frame, textvariable=label, wraplength=240).grid(row=row, column=4, sticky="w", padx=6)
             else:
                 fmt = "공통 필수"
-                ttk.Label(frame, text="NLLB 번역" if key == "nllb" else "Vulkan 런타임").grid(row=row, column=0, sticky="w")
+                label = CATALOG[key].get("label") or ("NLLB 번역" if key == "nllb" else "Vulkan 런타임")
+                ttk.Label(frame, text=label).grid(row=row, column=0, sticky="w")
             total = sum(f["bytes"] for f in CATALOG[key]["files"].values())
             self.states[key] = tk.StringVar()
             for idx, widget in enumerate((ttk.Label(frame, text=fmt), ttk.Label(frame, text=volume(total)),
@@ -186,7 +192,7 @@ class ModelManager:
 
         def plan():
             files = {}
-            for key in requirements(self.device, sizes):
+            for key in requirements(self.device, sizes, self.translator):
                 if self.cancel.is_set():
                     raise InterruptedError("취소했습니다.")
                 files[key] = needed(key, verify=True)
@@ -207,7 +213,8 @@ class ModelManager:
                         raise InterruptedError("테스트를 취소했습니다.")
                     status(f"{size} 모델 로딩 · 예열 1회, 측정 3회 진행 중…")
                     try:
-                        result = test_one(size, self.device, self.threads, self.cancel, self.profile, self.game_args)
+                        result = test_one(size, self.device, self.threads, self.cancel, self.profile, self.game_args,
+                                          self.translator)
                     except InterruptedError:
                         raise
                     except Exception as exc:

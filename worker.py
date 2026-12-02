@@ -210,6 +210,7 @@ def main():
     parser.add_argument("--model", choices=SIZES, default="tiny")
     parser.add_argument("--device", choices=["cpu", "cuda", "vulkan"], default="cpu")
     parser.add_argument("--benchmark", action="store_true", help="Measure full captions on bundled speech")
+    parser.add_argument("--translator", choices=("nllb", "bergamot"), default="nllb")
     parser.add_argument("--threads", type=int, choices=[1, 2, 3, 4], default=2)
     parser.add_argument("--profile", choices=PROFILES.values(), default="general")
     parser.add_argument("--game-map")
@@ -238,7 +239,7 @@ def run(args):
         emit("devices", **devices())
         return
     if args.source == args.target:
-        parser.error("서로 다른 입력 언어와 자막 언어를 선택하세요.")
+        raise ValueError("서로 다른 입력 언어와 자막 언어를 선택하세요.")
     control = CaptureControl(live_settings(args.threshold, args.silence_seconds), meter=args.meter_only)
     if args.gui_session:
         import msvcrt
@@ -246,14 +247,17 @@ def run(args):
         threading.Thread(target=watch_gui, args=(handle, control), daemon=True).start()
     if args.meter_only:
         if not args.gui_session:
-            parser.error("--meter-only requires --gui-session")
+            raise ValueError("--meter-only requires --gui-session")
         preview(json.loads(args.input), control)
         return
     if args.model not in available_models(args.device, args.source):
-        parser.error("선택한 장치와 입력 언어에서 이 음성 모델을 사용할 수 없습니다.")
+        raise ValueError("선택한 장치와 입력 언어에서 이 음성 모델을 사용할 수 없습니다.")
+    from models import supports_bergamot
+    if args.translator == "bergamot" and not supports_bergamot(args.device, args.source, args.target):
+        raise ValueError("경량 번역기는 CPU 영어→한국어를 선택하세요.")
     start = time.monotonic()
     engine = Engine(args.model, args.device, args.threads, profile=args.profile,
-                    map_name=args.game_map, map_mode=args.game_mode)
+                    map_name=args.game_map, map_mode=args.game_mode, translator=args.translator)
     if args.benchmark:
         from benchmark import measure
         emit("benchmark", model=args.model, **measure(engine))

@@ -104,7 +104,10 @@ class App:
         self.detect_button.grid(row=3, column=1, sticky="ew", padx=(0, 4), pady=(5, 0))
         self.source = field(4, 0, 1, "말하는 언어", "source", LANG, "영어")
         self.target = field(4, 1, 1, "자막 언어", "target", LANG, "한국어")
-        self.device = field(6, 0, 2, "연산 장치", "device", DEVICES, "CPU")
+        self.device = field(6, 0, 1, "연산 장치", "device", DEVICES, "CPU")
+        self.translator = field(6, 1, 1, "번역기", "translator", models.TRANSLATORS, "다국어 · NLLB")
+        self.preferred_translator = self.translator.get()
+        self.translator.bind("<<ComboboxSelected>>", self.select_translator)
         choices = models.available_models(DEVICES[self.device.get()], LANG[self.source.get()])
         self.model = field(8, 0, 1, "음성 인식 모델", "model", choices, "tiny")
         self.threads = field(8, 1, 1, "CPU 스레드", "threads", ["1", "2", "3", "4"], "2")
@@ -115,7 +118,7 @@ class App:
         self.game_button.grid(row=11, column=1, sticky="ew", padx=(0, 4))
         self.download = ttk.Button(left, text="모델 관리 · PC 테스트", command=self.install_models)
         self.download.grid(row=12, column=0, columnspan=2, sticky="ew", pady=(14, 0))
-        for box in (self.model, self.device, self.source, self.input):
+        for box in (self.model, self.device, self.source, self.target, self.input):
             box.bind("<<ComboboxSelected>>", lambda _: self.controls())
 
         right = tk.Frame(body, bg=BG)
@@ -180,6 +183,9 @@ class App:
             self.status.set("선택한 장치·언어에 맞춰 음성 모델을 tiny로 변경했습니다.")
         for box in self.fields:
             box.configure(state="readonly" if idle else "disabled")
+        light = models.supports_bergamot(DEVICES[self.device.get()], LANG[self.source.get()], LANG[self.target.get()])
+        self.translator.set(self.preferred_translator if light else "다국어 · NLLB")
+        self.translator.configure(state="readonly" if light and idle else "disabled")
         if PROFILES[self.profile.get()] == "military":
             self.profile.grid_configure(columnspan=1)
             self.game_button.grid()
@@ -199,7 +205,7 @@ class App:
             action, state = "번역 엔진 설치", "첫 실행 준비"
         elif not self.engine_ready():
             action, state = "NVIDIA 구성 요소 설치", "GPU 라이브러리 필요"
-        elif not all(installed(k) for k in requirements(device, [self.model.get()])):
+        elif not self.models_ready():
             action, state = "모델 설치", "선택한 모델 설치 필요"
         else:
             action, state = "자막 시작", "번역 준비 완료"
@@ -212,6 +218,18 @@ class App:
             self.activity.stop()
             self.activity.pack_forget()
 
+    def select_translator(self, event):
+        self.preferred_translator = self.translator.get()
+        self.save_prefs({"translator": self.preferred_translator})
+        self.controls()
+
+    def translation_engine(self):
+        return models.TRANSLATORS[self.translator.get()]
+
+    def models_ready(self):
+        return all(installed(k) for k in requirements(DEVICES[self.device.get()], [self.model.get()],
+                                                      self.translation_engine()))
+
     def engine_ready(self):
         return self.base_ready and (DEVICES[self.device.get()] != "cuda" or self.cuda_ready)
 
@@ -220,7 +238,7 @@ class App:
             self.stop()
         elif not self.engine_ready():
             self.install_components(DEVICES[self.device.get()] == "cuda")
-        elif not all(installed(k) for k in requirements(DEVICES[self.device.get()], [self.model.get()])):
+        elif not self.models_ready():
             self.install_models()
         else:
             self.start()
@@ -312,7 +330,7 @@ class App:
     def install_models(self):
         ModelManager(self.root, DEVICES[self.device.get()], self.device.get(), int(self.threads.get()),
                      self.model.get(), self.apply_model, self.connect_models, PROFILES[self.profile.get()],
-                     self.game_args(), source=LANG[self.source.get()])
+                     self.game_args(), source=LANG[self.source.get()], translator=self.translation_engine())
         self.root.after(150, self.follow_model_window)
 
     def apply_model(self, model):
@@ -453,7 +471,8 @@ class App:
         frame = ttk.Frame(win, padding=16)
         frame.pack()
         rows = [
-            ("Whisper + NLLB", "모델 파일", "CPU 모드 RAM", "NVIDIA VRAM¹"),
+            ("구성", "다운로드", "CPU 모드 RAM", "NVIDIA VRAM¹"),
+            ("tiny + Bergamot · CPU 영→한", "157.6 MB³", "645 MiB³", "—"),
             ("tiny", "708 MB", "939 MiB", "858 MiB"),
             ("base", "778 MB", "1,015 MiB", "986 MiB"),
             ("small", "1,116 MB", "1,262 MiB", "1,210 MiB"),
@@ -464,6 +483,7 @@ class App:
             for j, value in enumerate(row):
                 ttk.Label(frame, text=value).grid(row=i, column=j, sticky="w", padx=6, pady=4)
         ttk.Label(frame, text="Ryzen 7 5800H · RTX 3070 Laptop 8 GiB · 4.1초 합성 음성 기준\n"
+                  "³ 경량 구성은 실행 환경 포함 다운로드, 게임·면접 등에서 관측한 프로세스 메모리 합계입니다.\n"
                   "² Turbo는 게임 음성 19초, Radeon 용량은 공통 런타임 36.9 MB 별도입니다.\n"
                   "RAM은 추론 프로세스 최대 작업 집합입니다.\n"
                   "¹ GPU 전체 메모리의 실행 전 대비 최대 증가량입니다.\n"
@@ -482,14 +502,15 @@ class App:
         if source == target:
             self.status.set("서로 다른 입력 언어와 자막 언어를 선택하세요.")
             return
-        if not all(installed(key) for key in requirements(DEVICES[self.device.get()], [model])):
+        if not self.models_ready():
             self.status.set("‘모델 관리 · PC 테스트’에서 필요한 모델과 런타임을 설치하세요.")
             return
         detection = saved_detection(self.prefs)
         cmd = [sys.executable, "-u", "worker.py", "--gui-session", "--model", model, "--device", DEVICES[self.device.get()],
                "--threshold", str(detection.threshold), "--silence-seconds", str(detection.silence_seconds),
                "--source", LANG[source], "--target", LANG[target], "--threads", self.threads.get(),
-               "--input", json.dumps(self.options[label]), "--profile", PROFILES[self.profile.get()], *self.game_args()]
+               "--input", json.dumps(self.options[label]), "--profile", PROFILES[self.profile.get()],
+               "--translator", self.translation_engine(), *self.game_args()]
         self.prefs.update(source=source, target=target, model=model, input=label, input_ref=self.options[label],
                           device=self.device.get(), threads=self.threads.get(), profile=self.profile.get())
         if not self.save_prefs():

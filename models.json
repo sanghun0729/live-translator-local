@@ -178,5 +178,69 @@
         "digest": "4baf70dd0d7c4247ba2b81fafd9c01005ac77c2f9ef064e00dcf195d0e2fdd2f"
       }
     }
+  },
+  "bergamot-en-ko": {
+    "revision": "3.1",
+    "label": "Bergamot 영→한",
+    "source": "https://firefox.settings.services.mozilla.com/v1/buckets/main/collections/translations-models-v2/records?sourceLanguage=en&targetLanguage=ko",
+    "license": "MPL-2.0",
+    "files": {
+      "srcvocab.zst": {
+        "bytes": 345003,
+        "digest": "5d8d6196ece8c45747b78dfeea1364dc4097271ff04aea81364aa6133c080d50",
+        "url": "https://firefox-settings-attachments.cdn.mozilla.net/main-workspace/translations-models-v2/16b94e20-f11a-49fe-81fd-762d86b5ad69.zst"
+      },
+      "lex.zst": {
+        "bytes": 2451078,
+        "digest": "d98258e56fd35c59555836286aeb4278df8275ee8b5eed314003d0895e93cc40",
+        "url": "https://firefox-settings-attachments.cdn.mozilla.net/main-workspace/translations-models-v2/81fc59a3-084c-4885-86d3-6636ab74ae79.zst"
+      },
+      "trgvocab.zst": {
+        "bytes": 348381,
+        "digest": "0e9e37fe978a94ffa908180719517121d95b751012306976edf4e64f246ba78c",
+        "url": "https://firefox-settings-attachments.cdn.mozilla.net/main-workspace/translations-models-v2/727c6d70-15ca-4e86-8310-d6303efbb893.zst"
+      },
+      "model.zst": {
+        "bytes": 33362245,
+        "digest": "27a1ff5306d9325192e19bec69ad7ca870208937701602cdd259f49d53353fe6",
+        "url": "https://firefox-settings-attachments.cdn.mozilla.net/main-workspace/translations-models-v2/bcc59468-c032-43c4-9539-6e14fc2707f3.zst"
+      }
+    }
+  },
+  "bergamot-wasm": {
+    "revision": "3.0",
+    "label": "Bergamot 엔진",
+    "source": "https://firefox.settings.services.mozilla.com/v1/buckets/main/collections/translations-wasm/records/4fd32605-9889-4dd9-9fc7-577ad1136746",
+    "license": "MPL-2.0",
+    "files": {
+      "engine.wasm": {
+        "bytes": 4960506,
+        "digest": "a3a89d9ad0a4ed8f27bf3e403701b23f5709816f6376438503f2fa5b0182c2dc",
+        "url": "https://firefox-settings-attachments.cdn.mozilla.net/main-workspace/translations-wasm/05082c31-aee8-4249-9e01-c1865afd7520.wasm"
+      },
+      "engine.js": {
+        "bytes": 100187,
+        "digest": "faff1ef6285b0d26f01787776fd49299dfb756ecb9688aa990c250e66797b47d",
+        "url": "https://raw.githubusercontent.com/mozilla-firefox/firefox/48d55cf7ec80093903e2ef7f58b61a84a22ef716/toolkit/components/translations/bergamot-translator/bergamot-translator.js"
+      }
+    }
+  },
+  "bergamot-node": {
+    "revision": "24.23.0",
+    "label": "Node 실행 환경",
+    "source": "https://nodejs.org/dist/v24.23.0/",
+    "license": "MIT",
+    "files": {
+      "node.zip": {
+        "bytes": 37837704,
+        "digest": "7f8cb5585b380e593928948c25f94dedea987f5f5a8d51fbbf3b2a1511cc8772",
+        "url": "https://nodejs.org/dist/v24.23.0/node-v24.23.0-win-x64.zip"
+      }
+    },
+    "executable": {
+      "bytes": 91011912,
+      "digest": "1a86b01b32f129527aaf4226c334a8f75a0d318fd021c9f05112f3b8bac08c25",
+      "member": "node-v24.23.0-win-x64/node.exe"
+    }
   }
 }

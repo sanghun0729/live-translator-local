@@ -6,7 +6,7 @@
     "component": {
       "type": "application",
       "name": "Live Translator Local",
-      "version": "0.7.3"
+      "version": "0.8.0"
     }
   },
   "components": [
@@ -360,7 +360,7 @@
     {
       "type": "file",
       "name": "python-win-x64.zip",
-      "version": "0.7.3",
+      "version": "0.8.0",
       "hashes": [
         {
           "alg": "SHA-256",
@@ -371,7 +371,7 @@
     {
       "type": "file",
       "name": "engine-win-x64.zip",
-      "version": "0.7.3",
+      "version": "0.8.0",
       "hashes": [
         {
           "alg": "SHA-256",
@@ -382,22 +382,22 @@
     {
       "type": "file",
       "name": "translator-app.zip",
-      "version": "0.7.3",
+      "version": "0.8.0",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "f7061ed61530174d8de017de037276784243ca881b314b7fcb64cc69f4ebd454"
+          "content": "d26fefddcf0ec6a18d4677f7ebf7838371fa179ca225e729eb5db02d8f6cb6a5"
         }
       ]
     },
     {
       "type": "file",
       "name": "LiveTranslatorLocal.exe",
-      "version": "0.7.3",
+      "version": "0.8.0",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "d86e32bfefbdb642436f73446cc91854da9fde85b9e4277f1881e51fb6afe693"
+          "content": "3326d012703eb405ae2396feb871053276db5707ea259da8ee219f892e94af69"
         }
       ]
     },
@@ -996,6 +996,182 @@
         {
           "type": "distribution",
           "url": "https://huggingface.co/ggerganov/whisper.cpp/tree/5359861c739e955e79d9a303bcbc70fb988958b1"
+        }
+      ]
+    },
+    {
+      "type": "machine-learning-model",
+      "name": "bergamot-en-ko",
+      "version": "3.1",
+      "scope": "optional",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://firefox.settings.services.mozilla.com/v1/buckets/main/collections/translations-models-v2/records?sourceLanguage=en&targetLanguage=ko"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MPL-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "bergamot-en-ko/srcvocab.zst",
+      "scope": "optional",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "5d8d6196ece8c45747b78dfeea1364dc4097271ff04aea81364aa6133c080d50"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://firefox-settings-attachments.cdn.mozilla.net/main-workspace/translations-models-v2/16b94e20-f11a-49fe-81fd-762d86b5ad69.zst"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "bergamot-en-ko/lex.zst",
+      "scope": "optional",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "d98258e56fd35c59555836286aeb4278df8275ee8b5eed314003d0895e93cc40"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://firefox-settings-attachments.cdn.mozilla.net/main-workspace/translations-models-v2/81fc59a3-084c-4885-86d3-6636ab74ae79.zst"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "bergamot-en-ko/trgvocab.zst",
+      "scope": "optional",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "0e9e37fe978a94ffa908180719517121d95b751012306976edf4e64f246ba78c"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://firefox-settings-attachments.cdn.mozilla.net/main-workspace/translations-models-v2/727c6d70-15ca-4e86-8310-d6303efbb893.zst"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "bergamot-en-ko/model.zst",
+      "scope": "optional",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "27a1ff5306d9325192e19bec69ad7ca870208937701602cdd259f49d53353fe6"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://firefox-settings-attachments.cdn.mozilla.net/main-workspace/translations-models-v2/bcc59468-c032-43c4-9539-6e14fc2707f3.zst"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "bergamot-wasm",
+      "version": "3.0",
+      "scope": "optional",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://firefox.settings.services.mozilla.com/v1/buckets/main/collections/translations-wasm/records/4fd32605-9889-4dd9-9fc7-577ad1136746"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MPL-2.0"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "bergamot-wasm/engine.wasm",
+      "scope": "optional",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "a3a89d9ad0a4ed8f27bf3e403701b23f5709816f6376438503f2fa5b0182c2dc"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://firefox-settings-attachments.cdn.mozilla.net/main-workspace/translations-wasm/05082c31-aee8-4249-9e01-c1865afd7520.wasm"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "bergamot-wasm/engine.js",
+      "scope": "optional",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "faff1ef6285b0d26f01787776fd49299dfb756ecb9688aa990c250e66797b47d"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://raw.githubusercontent.com/mozilla-firefox/firefox/48d55cf7ec80093903e2ef7f58b61a84a22ef716/toolkit/components/translations/bergamot-translator/bergamot-translator.js"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "bergamot-node",
+      "version": "24.23.0",
+      "scope": "optional",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://nodejs.org/dist/v24.23.0/"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "bergamot-node/node.zip",
+      "scope": "optional",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "7f8cb5585b380e593928948c25f94dedea987f5f5a8d51fbbf3b2a1511cc8772"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://nodejs.org/dist/v24.23.0/node-v24.23.0-win-x64.zip"
         }
       ]
     }

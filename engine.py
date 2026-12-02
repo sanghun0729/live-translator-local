@@ -50,7 +50,7 @@ def compute_type(device, supported):
 
 
 class Engine:
-    def __init__(self, model, device, threads, profile="general", map_name=None, map_mode=None):
+    def __init__(self, model, device, threads, profile="general", map_name=None, map_mode=None, translator="nllb"):
         self.map_name, self.map_mode = map_name, map_mode
         self.profile = profile
         self.model = model
@@ -58,7 +58,7 @@ class Engine:
             import caption_rules
             self.rules = caption_rules
         configure(threads)
-        for key in requirements(device, [model]):
+        for key in requirements(device, [model], translator):
             if not installed(key):
                 raise ValueError(f"{key} 모델 파일이 필요합니다. 모델 설치를 실행하세요.")
         self.dll_handles = gpu_libraries() if device == "cuda" and sys.platform == "win32" else []
@@ -79,6 +79,12 @@ class Engine:
             self.asr = WhisperModel(str(model_dir(model)), device=device, compute_type=precision,
                                     cpu_threads=threads, num_workers=1, local_files_only=True)
             self.device_name = "CUDA (FP16)" if precision == "float16" else device.upper()
+        self.bergamot = None
+        if translator == "bergamot":
+            from bergamot import Bergamot
+            self.bergamot = Bergamot()
+            self.device_name = "CPU · Bergamot"
+            return
         path = model_dir("nllb")
         self.tokenizer = sentencepiece.SentencePieceProcessor(model_file=str(path / "sentencepiece.bpe.model"))
         self.mt = ctranslate2.Translator(str(path), device=mt_device, compute_type=precision,
@@ -168,6 +174,10 @@ class Engine:
     def decode_batch(self, texts, source, target):
         if not texts:
             return []
+        if getattr(self, "bergamot", None) is not None:
+            if (source, target) != ("en", "ko"):
+                raise ValueError("Bergamot은 영어→한국어 번역을 지원합니다.")
+            return self.bergamot.translate(texts)
         src, tgt = LANGUAGES[source][1], LANGUAGES[target][1]
         inputs = [[src, *self.tokenizer.encode(text, out_type=str), "</s>"] for text in texts]
         outputs = self.mt.translate_batch(inputs, target_prefix=[[tgt] for _ in inputs], beam_size=1,

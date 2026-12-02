@@ -15,6 +15,11 @@ MULTILINGUAL = ("tiny", "base", "small")
 TURBO = "large-v3-turbo"
 RADEON_EN = "base.en-q5_1"
 SIZES = ("tiny", "base", RADEON_EN, "small", TURBO)
+TRANSLATORS = {"다국어 · NLLB": "nllb", "경량 · Bergamot": "bergamot"}
+
+
+def supports_bergamot(device, source, target):
+    return (device, source, target) == ("cpu", "en", "ko")
 
 
 def available_models(device, source="en"):
@@ -25,13 +30,15 @@ def available_models(device, source="en"):
     return MULTILINGUAL
 
 
-def requirements(device, sizes):
+def requirements(device, sizes, translator="nllb"):
+    if translator not in TRANSLATORS.values() or (translator == "bergamot" and device != "cpu"):
+        raise ValueError("Bergamot은 CPU 영어→한국어에서 사용할 수 있습니다.")
     sizes = list(sizes)
     if any(size not in available_models(device) for size in sizes):
         raise ValueError("선택한 장치에서 지원하지 않는 음성 인식 모델입니다.")
     keys = ["ggml-" + size if device == "vulkan" else size for size in sizes]
     if keys:
-        keys.append("nllb")
+        keys.extend(("bergamot-en-ko", "bergamot-wasm", "bergamot-node") if translator == "bergamot" else ("nllb",))
         if device == "vulkan":
             keys.append("vulkan-runtime")
     return list(dict.fromkeys(keys))
@@ -147,8 +154,11 @@ def install(key, notify=print, *, files=None, cancelled=lambda: False):
         entry = spec["files"][name]
         target = folder / name
         notify(f"{key} · {name} ({entry['bytes'] / 1e6:.1f} MB)")
-        url = spec.get("url") or f"https://huggingface.co/{spec['repo']}/resolve/{spec['revision']}/{name}"
+        url = entry.get("url") or spec.get("url") or f"https://huggingface.co/{spec['repo']}/resolve/{spec['revision']}/{name}"
         download_file(url, target, entry, notify, cancelled)
+    if key == "bergamot-node" and not cancelled():
+        from bergamot import node_executable
+        node_executable()
 
 
 if __name__ == "__main__":

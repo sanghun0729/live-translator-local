@@ -6,7 +6,7 @@
 
 ## 처음 설치할 때
 
-1. `LiveTranslatorLocal.exe`를 실행하고 프로그램과 모델을 저장할 폴더를 고릅니다. v0.7.3 설치 EXE는 32 KiB입니다.
+1. `LiveTranslatorLocal.exe`를 실행하고 프로그램과 모델을 저장할 폴더를 고릅니다. v0.8.0 설치 EXE는 32 KiB입니다.
 2. `설치하고 시작`을 누르면 선택한 폴더에 전용 Python과 번역 프로그램, 기본 엔진을 GitHub에서 받습니다. v0.2.0 기준 합계 약 143 MB입니다.
 3. 메인 화면에서 연산 장치를 선택합니다. NVIDIA를 고르면 `NVIDIA 구성 요소 설치` 버튼으로 CUDA 라이브러리를 설치할 수 있습니다. 이때 PyPI에서 약 1.37 GB를 추가로 받습니다. Radeon은 모델 관리 화면에서 Vulkan 런타임을 함께 받습니다.
 
@@ -18,7 +18,17 @@
 
 ## 게임 소리를 자막으로 보기
 
-![게임 음성 입력과 밀리터리 게임 번역 모드를 고른 메인 화면](docs/screenshots/setup.png)
+![CPU 영어→한국어에서 경량 번역기를 선택한 메인 화면](docs/screenshots/setup.png)
+
+### 게임 중 CPU로 영어 음성을 한국어로 번역하기
+
+`연산 장치`를 CPU, `말하는 언어`를 영어, `자막 언어`를 한국어로 고르고 `번역기`에서 `경량 · Bergamot`을 선택하세요. `모델 관리 · PC 테스트`에서 음성 모델을 체크한 뒤 `선택 다운로드` 또는 `선택 모델 테스트`를 누릅니다. 일반·밀리터리 게임 모드와 오버레이를 모두 사용할 수 있습니다. 다른 언어나 GPU를 선택하면 다국어 NLLB가 적용됩니다.
+
+![경량 모드의 음성 모델, 영한 번역 모델과 실행 환경](docs/screenshots/light-models.png)
+
+tiny로 처음 설치할 때 모델과 경량 실행 환경을 합해 157.6 MB를 받고, 실행 파일 압축 해제를 포함해 약 248.6 MB를 사용합니다. 기본 앱과 Python·음성 엔진은 별도입니다. tiny가 이미 설치돼 있으면 추가 다운로드는 79.4 MB입니다. 설치 후에는 오프라인에서 실행합니다.
+
+Ryzen 7 5800H에서 게임 음성 19초를 세 구간으로 나눠 예열 후 세 차례 측정했습니다. v0.8.0에서 tiny + NLLB와 tiny + Bergamot의 전체 구간 처리 시간 중앙값은 각각 4.61초와 2.14초, CPU 사용시간은 8.13 CPU초와 3.45 CPU초였습니다. 영어 전사 오류는 모두 8/59였습니다. 게임을 함께 실행한 FPS는 미측정입니다. [이전 비교와 번역 품질 사례](reports/게임%20자막%20저자원%20추론.md)
 
 `음성 입력`에서 게임 소리가 나오는 헤드셋이나 스피커를 고릅니다. 내 목소리를 번역하려면 마이크를 고릅니다. 게임과 Discord를 서로 다른 장치로 출력하면 게임 소리만 선택할 수 있습니다. `말하는 언어`는 들리는 말의 언어, `자막 언어`는 화면에서 읽을 언어입니다.
 
@@ -64,7 +74,7 @@ CPU와 NVIDIA에서 tiny는 이 모드의 음성 인식 후보를 3개 비교합
 
 모델을 받다가 연결이 끊기거나 취소하면 같은 모델의 설치를 다시 누르세요. 서버가 이어받기를 지원하면 받은 부분 다음부터 계속합니다. 확인 창의 용량은 해당 파일을 처음부터 받아야 할 때의 최대 다운로드량입니다. 파일 크기와 해시가 일치해야 설치가 완료됩니다.
 
-앱은 기존 파일을 확인한 뒤 추가로 받을 용량을 보여 줍니다. 예를 들어 Radeon tiny를 이미 쓰고 있다면 base를 시험할 때는 148.0 MB만 더 받습니다. `예`를 눌러야 다운로드가 시작됩니다. 음성·번역 모델은 Hugging Face에서, Radeon용 Vulkan 런타임은 NuGet에서 받습니다. [모델별 파일과 해시](models.json) · [Vulkan 런타임](https://www.nuget.org/packages/Whisper.net.Runtime.Vulkan/1.9.1)
+앱은 기존 파일을 확인한 뒤 추가로 받을 용량을 보여 줍니다. 예를 들어 Radeon tiny를 이미 쓰고 있다면 base를 시험할 때는 148.0 MB만 더 받습니다. `예`를 눌러야 다운로드가 시작됩니다. Whisper와 NLLB는 Hugging Face에서, Vulkan 런타임은 NuGet에서 받습니다. 경량 영한 구성은 Mozilla와 Node.js의 배포 파일을 사용합니다. [모델별 파일과 해시](models.json) · [Vulkan 런타임](https://www.nuget.org/packages/Whisper.net.Runtime.Vulkan/1.9.1)
 
 ![NVIDIA에서 Turbo를 포함한 모델별 처리 시간과 영어 전사 오류를 비교한 결과](docs/screenshots/benchmark.png)
 
@@ -101,6 +111,8 @@ NVIDIA Turbo의 음성 모델은 1,621.7 MB입니다. NLLB가 설치된 PC에서
 게임이 GPU를 많이 쓰면 CPU · tiny · 2스레드로 시작해 보세요. 게임에서 CPU 사용량이 높고 VRAM에 여유가 있다면 GPU로 바꿔 같은 장면에서 비교하세요. 모델 테스트는 게임 FPS를 측정하지 않습니다. 실제 프레임 영향을 보려면 같은 구간에서 자막을 켜고 끈 뒤 평균 FPS와 1% low, 자막 지연을 함께 비교하세요. 처리가 밀릴 때는 가장 최근 발화를 우선합니다.
 
 ## 파일과 라이선스
+
+- 선택 설치하는 영한 모델은 Mozilla Bergamot base-memory 3.1, WebAssembly는 3.0입니다. 모델은 압축된 상태로 보관하고 시작할 때 메모리에 풉니다. 모델·엔진·JavaScript의 MPL 2.0 전문은 설치 폴더의 `assets/Mozilla-MPL-2.0.txt`에, Node.js와 포함 라이브러리의 고지는 모델 폴더의 `bergamot-node/24.23.0/node.zip` 안 `LICENSE`에 있습니다. [Mozilla 모델](https://firefox.settings.services.mozilla.com/v1/buckets/main/collections/translations-models-v2/records?sourceLanguage=en&targetLanguage=ko) · [엔진 소스](https://github.com/mozilla/translations/tree/eea6e5a80aa4ddd86d9cc35ce9a65b79aa3ab96d) · [JavaScript 원본](https://github.com/mozilla-firefox/firefox/blob/48d55cf7ec80093903e2ef7f58b61a84a22ef716/toolkit/components/translations/bergamot-translator/bergamot-translator.js) · [Node 배포 고지](https://github.com/nodejs/node/blob/v24.23.0/LICENSE)
 
 - 설치 폴더의 `models`에 모델을 저장하고, 장치와 언어 설정은 `%LOCALAPPDATA%\LiveTranslatorLocal\settings.json`에 보관합니다. 음성과 자막은 메모리에서 처리합니다.
 - 각 릴리스의 `sbom.cdx.json`에서 배포 파일의 SHA-256, 포함된 라이브러리와 버전, 선택 설치 구성 요소를 확인할 수 있습니다. [CycloneDX SBOM](sbom.cdx.json) · [릴리스별 파일](https://github.com/sanghun0729/live-translator-local/releases)

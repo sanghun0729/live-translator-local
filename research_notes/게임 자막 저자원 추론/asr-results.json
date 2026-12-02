@@ -1,0 +1,110 @@
+{
+  "original-en": {
+    "load": 1.5308,
+    "game": {
+      "time": 0.7309,
+      "cpu": 1.4531,
+      "edits": 8,
+      "n": 59,
+      "audio": 19.02
+    },
+    "interview": {
+      "time": 0.7838,
+      "cpu": 1.5312,
+      "edits": 6,
+      "n": 71,
+      "audio": 20.62
+    },
+    "heldout": {
+      "time": 0.2108,
+      "cpu": 0.4219,
+      "edits": 0,
+      "n": 13,
+      "audio": 5.614
+    },
+    "peak_mib": 363.6
+  },
+  "original-ko": {
+    "load": 1.3781,
+    "korean": {
+      "time": 0.177,
+      "cpu": 0.3438,
+      "edits": 0,
+      "n": 16,
+      "audio": 4.474
+    },
+    "peak_mib": 339.0
+  },
+  "tiny-en": {
+    "load": 0.2176,
+    "game": {
+      "time": 1.4286,
+      "cpu": 2.7656,
+      "edits": 8,
+      "n": 59,
+      "audio": 19.02
+    },
+    "interview": {
+      "time": 1.3598,
+      "cpu": 2.625,
+      "edits": 8,
+      "n": 71,
+      "audio": 20.62
+    },
+    "heldout": {
+      "time": 0.4215,
+      "cpu": 0.7969,
+      "edits": 0,
+      "n": 13,
+      "audio": 5.614
+    },
+    "peak_mib": 267.7
+  },
+  "tiny-ko": {
+    "load": 0.2337,
+    "korean": {
+      "time": 0.3864,
+      "cpu": 0.7656,
+      "edits": 0,
+      "n": 16,
+      "audio": 4.474
+    },
+    "peak_mib": 266.3
+  },
+  "yue-en": {
+    "load": 1.4228,
+    "game": {
+      "time": 0.7558,
+      "cpu": 1.5,
+      "edits": 22,
+      "n": 59,
+      "audio": 19.02
+    },
+    "interview": {
+      "time": 0.8454,
+      "cpu": 1.625,
+      "edits": 17,
+      "n": 71,
+      "audio": 20.62
+    },
+    "heldout": {
+      "time": 0.2762,
+      "cpu": 0.4844,
+      "edits": 0,
+      "n": 13,
+      "audio": 5.614
+    },
+    "peak_mib": 360.8
+  },
+  "yue-ko": {
+    "load": 1.418,
+    "korean": {
+      "time": 0.1796,
+      "cpu": 0.3594,
+      "edits": 14,
+      "n": 16,
+      "audio": 4.474
+    },
+    "peak_mib": 335.6
+  }
+}

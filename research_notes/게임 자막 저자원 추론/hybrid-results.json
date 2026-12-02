@@ -1,0 +1,72 @@
+{
+  "date": "2026-12-03",
+  "app": {
+    "version": "0.7.3",
+    "commit": "da8fad0713715baf1f9e7648890d0e04b9354571"
+  },
+  "host": {
+    "os": "Windows 10 x64",
+    "cpu": "Ryzen 7 5800H",
+    "cpu_affinity_logical": [0, 2],
+    "whisper_threads": 2
+  },
+  "method": {
+    "asr": "faster-whisper multilingual tiny, CPU int8",
+    "mt_baseline": "NLLB-200 distilled 600M, CPU int8, 2 threads",
+    "mt_candidate": "Mozilla Bergamot en→ko 2.1 weights (byte-identical to unpacked base-memory 3.1), WASM 3.0, Node 24.16.0",
+    "warmup_passes_per_group": 1,
+    "measured_passes_per_group": 3,
+    "summary": "Independent medians of group wall time, time spent in decode_batch, and user+kernel process CPU time. Per-pass times were not retained.",
+    "memory": "Peak sampled sum of current Windows process working sets over entire run (Python and, for Bergamot, Node). Polling interval 25 ms. Shared pages may be counted twice.",
+    "semantic_evaluation": "Manual check of six fixed English texts for essential meaning, numbers/time, negation and relationships. The ASR stage was bypassed for these probes.",
+    "selection": "Candidate for optional EN→KO CPU beta if lower measured resource use preserves transcripts and essential meaning on this small set. No game FPS was measured."
+  },
+  "fixtures": {
+    "game": {
+      "clips": 3,
+      "audio_s": 19.02,
+      "profile": "military",
+      "reference": "user-supplied English",
+      "word_count": 59
+    },
+    "interview": {
+      "clips": 3,
+      "audio_s": 20.62,
+      "profile": "general",
+      "reference": "automatic English captions",
+      "word_count": 71
+    },
+    "library": {
+      "clips": 1,
+      "audio_s": 5.6135625,
+      "profile": "general",
+      "reference": "scripted English TTS",
+      "word_count": 13
+    }
+  },
+  "columns": [
+    "wall_s",
+    "mt_s",
+    "cpu_s",
+    "asr_word_edits"
+  ],
+  "results": {
+    "nllb": {
+      "peak_ws_mib": 942.5,
+      "game": [4.712864, 2.750885, 8.234375, 8],
+      "interview": [3.318364, 1.986582, 5.984375, 7],
+      "library": [1.074055, 0.667371, 1.90625, 0],
+      "meaning_preserved": 5,
+      "meaning_probes": 6
+    },
+    "bergamot": {
+      "peak_ws_mib": 671.7,
+      "game": [2.13849, 0.135169, 3.515625, 8],
+      "interview": [1.504569, 0.13892, 2.4375, 7],
+      "library": [0.462689, 0.0283, 0.71875, 0],
+      "meaning_preserved": 5,
+      "meaning_probes": 6
+    }
+  },
+  "identical_transcript_segments": 7
+}

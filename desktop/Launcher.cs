@@ -174,23 +174,25 @@ internal static class Launcher {
                 form.StartPosition = FormStartPosition.CenterScreen;
                 form.ClientSize = new Size(560, 350);
                 form.FormBorderStyle = FormBorderStyle.FixedDialog; form.MaximizeBox = false;
-                form.BackColor = Color.FromArgb(19,43,55);
-                var mint = Color.FromArgb(133,231,200);
-                form.Controls.Add(Label("Live Translator Local   /   v" + VersionText,28,23,480,28,12,mint,true));
+                form.BackColor = Color.FromArgb(20,21,27);
+                var accent = Color.FromArgb(169,173,255);
+                form.Controls.Add(Label("Live Translator Local   /   v" + VersionText,28,23,480,28,12,accent,true));
                 form.Controls.Add(Label(upgrade ? "업데이트 설치" : "번역기를 설치할 위치",26,61,510,52,23,Color.White,true));
                 var message = Label("GitHub에서 앱 전용 Python과 번역 엔진을 받습니다.\n모델 파일도 선택한 폴더에 저장됩니다.",28,123,505,60,11,Color.Gainsboro,false);
                 form.Controls.Add(message);
                 var path = new TextBox {Left=28,Top=200,Width=397,Text=known ? previous : Path.Combine(
                     Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs","Live Translator Local"),
+                    BackColor=Color.FromArgb(35,36,45),ForeColor=Color.White,BorderStyle=BorderStyle.FixedSingle,
                     Font=new Font("Segoe UI",11)};
                 var browse = new Button {Left=435,Top=198,Width=95,Height=30,Text="폴더 선택",
-                    BackColor=Color.FromArgb(38,69,82),ForeColor=Color.White,FlatStyle=FlatStyle.Flat};
+                    BackColor=Color.FromArgb(35,36,45),ForeColor=Color.White,FlatStyle=FlatStyle.Flat};
+                browse.FlatAppearance.BorderColor = Color.FromArgb(74,76,91);
                 form.Controls.Add(path); form.Controls.Add(browse);
                 browse.Click += (s,e) => { using(var dialog=new FolderBrowserDialog()) {
                     dialog.Description="번역기와 모델을 저장할 폴더"; dialog.SelectedPath=path.Text;
                     if (dialog.ShowDialog(form)==DialogResult.OK) path.Text=dialog.SelectedPath; } };
                 var button = new Button { Text = "설치하고 시작", Left = 28, Top = 267, Width = 174, Height = 45,
-                    BackColor = mint, ForeColor = Color.FromArgb(12,41,38), FlatStyle = FlatStyle.Flat,
+                    BackColor = Color.FromArgb(89,100,206), ForeColor = Color.White, FlatStyle = FlatStyle.Flat,
                     Font = new Font("Malgun Gothic", 11, FontStyle.Bold) };
                 button.FlatAppearance.BorderSize = 0;
                 form.Controls.Add(button); form.AcceptButton = button;

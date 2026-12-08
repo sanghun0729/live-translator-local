@@ -10,7 +10,8 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
-from appearance import BG, PAPER, INK, MUTED, SEA, MINT, NIGHT, FONT, theme
+from capture import program_input
+from appearance import LINE, FIELD, BG, PAPER, INK, MUTED, SEA, MINT, NIGHT, FONT, theme
 import setup_runtime
 import updates
 import models
@@ -35,8 +36,8 @@ class App:
         root.title("Live Translator Local")
         theme(root)
         root.iconbitmap(str(ROOT / "assets/app.ico"))
-        root.minsize(820, 648)
-        root.geometry(f"{min(960, root.winfo_screenwidth()-35)}x{min(680, root.winfo_screenheight()-90)}")
+        root.minsize(890, 660)
+        root.geometry(f"{min(1030, root.winfo_screenwidth()-35)}x{min(720, root.winfo_screenheight()-90)}")
         self.base_ready = setup_runtime.matches(setup_runtime.BASE)
         self.repair_base = False
         self.cuda_ready = setup_runtime.matches(setup_runtime.NVIDIA)
@@ -52,7 +53,7 @@ class App:
         self.detection = None
         self.preview = None
         self.overlay = None
-        self.subtitle = tk.StringVar(value="음성을 기다리는 중")
+        self.subtitle = tk.StringVar(value="자막을 시작해 주세요")
         self.original = tk.StringVar()
         self.status = tk.StringVar(value="입력 장치를 선택하세요.")
         self.fields = []
@@ -67,29 +68,30 @@ class App:
         if isinstance(saved_folder, str) and Path(saved_folder).is_dir():
             models.MODELS = Path(saved_folder)
             os.environ["LIVE_TRANSLATOR_MODELS"] = saved_folder
-        header = tk.Frame(root, bg=NIGHT, padx=22, pady=13)
+        header = tk.Frame(root, bg=BG, padx=22, pady=14)
         header.pack(fill="x")
-        mark = tk.Canvas(header, width=31, height=31, bg=NIGHT, highlightthickness=0)
+        mark = tk.Canvas(header, width=31, height=31, bg=BG, highlightthickness=0)
         mark.pack(side="left", padx=(0, 10))
         for x, height in enumerate((9, 18, 28, 20, 12)):
             mark.create_line(3+x*6, 16-height/2, 3+x*6, 16+height/2, fill=MINT, width=3, capstyle="round")
-        tk.Label(header, text="Live Translator Local", bg=NIGHT, fg="white",
-                 font=("Segoe UI", 17, "bold")).pack(side="left")
-        self.update_button = tk.Button(header, text="v" + updates.VERSION + "   업데이트 확인", bg=NIGHT,
-                                      fg=MINT, activebackground=NIGHT, activeforeground="white", relief="flat",
+        tk.Label(header, text="Live Translator Local", bg=BG, fg="white",
+                 font=("Segoe UI", 15, "bold")).pack(side="left")
+        self.update_button = tk.Button(header, text="업데이트 확인", bg=BG,
+                                      fg=MINT, activebackground=FIELD, activeforeground="white", relief="flat",
                                       command=lambda: self.check_updates(manual=True))
+        tk.Label(header, text="v" + updates.VERSION, bg=BG, fg=MUTED, font=("Segoe UI", 10)).pack(side="left", padx=10)
         self.update_button.pack(side="right")
 
-        body = tk.Frame(root, bg=BG, padx=16, pady=16)
-        body.pack(fill="both", expand=True)
+        body = tk.Frame(root, bg=BG, padx=18)
+        body.pack(fill="both", expand=True, pady=(0, 18))
         body.rowconfigure(0, weight=1)
-        body.columnconfigure(0, weight=3)
-        body.columnconfigure(1, weight=4)
-        left = tk.Frame(body, bg=PAPER, padx=18, pady=14)
+        body.columnconfigure(0, weight=1, minsize=380)
+        body.columnconfigure(1, weight=5)
+        left = tk.Frame(body, bg=PAPER, padx=18, pady=14, highlightthickness=1, highlightbackground=LINE)
         left.grid(row=0, column=0, sticky="nsew", padx=(0, 10))
         left.columnconfigure(0, weight=1, uniform="settings")
         left.columnconfigure(1, weight=1, uniform="settings")
-        ttk.Label(left, text="번역 설정", style="Heading.TLabel").grid(row=0,column=0,columnspan=2,sticky="w")
+        ttk.Label(left, text="입력 및 번역", font=(FONT, 14, "bold")).grid(row=0,column=0,columnspan=2,sticky="w")
         def field(row, column, span, title, key, values, default):
             ttk.Label(left, text=title, foreground=MUTED).grid(row=row, column=column,
                 columnspan=span, sticky="w", pady=(8, 2), padx=(0, 4))
@@ -100,10 +102,15 @@ class App:
             self.fields.append(box)
             return box
         self.input = field(1, 0, 2, "음성 입력", "input", [], "")
-        self.refresh = ttk.Button(left, text="장치 새로고침", command=self.refresh_devices)
-        self.refresh.grid(row=3, column=0, sticky="ew", padx=(0, 4), pady=(5, 0))
-        self.detect_button = ttk.Button(left, text="음성 감지 설정", command=self.open_detection)
-        self.detect_button.grid(row=3, column=1, sticky="ew", padx=(0, 4), pady=(5, 0))
+        inputs = ttk.Frame(left)
+        inputs.grid(row=3, column=0, columnspan=2, sticky="ew", padx=(0, 4), pady=(7, 2))
+        self.program = ttk.Button(inputs, text="프로그램 지정", style="Source.TButton", command=lambda: program_input.choose(root, self.select_program))
+        self.program.pack(side="left", fill="x", expand=True)
+        self.refresh = ttk.Button(inputs, text="새로고침", command=self.refresh_devices)
+        self.refresh.pack(side="left", padx=5)
+        self.detect_button = ttk.Button(inputs, text="음성 감지 설정", command=self.open_detection)
+        self.detect_button.pack(side="left", fill="x", expand=True)
+        self.input.bind("<<ComboboxSelected>>", self.remember_input, add="+")
         self.source = field(4, 0, 1, "말하는 언어", "source", LANG, "영어")
         self.target = field(4, 1, 1, "자막 언어", "target", LANG, "한국어")
         self.device = field(6, 0, 1, "연산 장치", "device", DEVICES, "CPU")
@@ -123,51 +130,61 @@ class App:
         self.compare = ttk.Button(left, text="CPU · GPU · 하이브리드 비교 및 추천", command=self.compare_modes)
         self.compare.grid(row=13, column=0, columnspan=2, sticky="ew", pady=(5, 0))
         self.mode_hint = ttk.Label(left, wraplength=310, foreground=MUTED, justify="left")
-        self.mode_hint.grid(row=14, column=0, columnspan=2, sticky="w", pady=(7, 0))
+        self.mode_hint.grid(row=14, column=0, columnspan=2, sticky="w", pady=(10, 0))
         for box in (self.model, self.device, self.source, self.target, self.input):
-            box.bind("<<ComboboxSelected>>", lambda _: self.controls())
+            box.bind("<<ComboboxSelected>>", lambda _: self.controls(), add="+")
 
         right = tk.Frame(body, bg=BG)
         right.grid(row=0, column=1, sticky="nsew")
         right.columnconfigure(0, weight=1)
         right.rowconfigure(0, weight=1)
-        card = tk.Frame(right, bg=NIGHT, padx=20, pady=16)
+        card = tk.Frame(right, bg=NIGHT, padx=22, pady=19, highlightthickness=1, highlightbackground=LINE)
         card.grid(row=0, column=0, sticky="nsew")
-        tk.Label(card, text="실시간 자막", bg=NIGHT, fg=MINT,
-                 font=(FONT, 11, "bold")).pack(anchor="w")
-        content = tk.Frame(card, bg=NIGHT)
-        content.pack(fill="both", expand=True, pady=(16, 12))
-        caption = tk.Label(content, textvariable=self.subtitle, bg=NIGHT, fg="white", anchor="w",
-                           justify="left", font=(FONT, 17, "bold"), wraplength=315)
-        original = tk.Label(content, textvariable=self.original, bg=NIGHT, fg="#B4CCD1", anchor="w",
-                            justify="left", wraplength=315)
-        caption.pack(anchor="w", pady=(12, 4))
-        original.pack(anchor="w")
-        content.bind("<Configure>", lambda e: [label.configure(wraplength=max(150, e.width-4))
-                                                for label in (caption, original)])
+        bar = tk.Frame(card, bg=NIGHT)
+        bar.pack(fill="x")
+        tk.Label(bar, text="실시간 자막", bg=NIGHT, fg=INK, font=(FONT, 14, "bold")).pack(side="left")
+        self.program_state = None
+        self.input_state = ""
+        self.badge = tk.Label(bar, text="●  대기 중", bg=FIELD, fg=MUTED, padx=10, pady=4, font=(FONT, 9, "bold"))
+        self.badge.pack(side="right")
         overlay_actions = tk.Frame(card, bg=NIGHT)
-        overlay_actions.pack(anchor="w")
-        button_style = dict(bg="#244450", fg="white", activebackground="#315663",
-                            activeforeground="white", relief="flat", padx=9, pady=4)
-        self.overlay_button = tk.Button(overlay_actions, text="오버레이 열기",
-                                        command=self.toggle_overlay, **button_style)
-        self.overlay_button.pack(side="left", padx=(0, 5))
-        self.edit_button = tk.Button(overlay_actions, text="위치·크기 편집",
-                                     command=self.edit_overlay, **button_style)
+        overlay_actions.pack(side="bottom", fill="x")
+        self.overlay_button = ttk.Button(overlay_actions, text="오버레이 열기", command=self.toggle_overlay)
+        self.overlay_button.pack(side="left", padx=(0, 6))
+        self.edit_button = ttk.Button(overlay_actions, text="위치·크기 편집", command=self.edit_overlay)
         self.edit_button.pack(side="left")
-        panel = tk.Frame(right, bg=PAPER, padx=16, pady=12)
-        panel.grid(row=1, column=0, sticky="ew", pady=(10, 0))
+        content = tk.Frame(card, bg=NIGHT)
+        content.pack(fill="both", expand=True, pady=14)
+        content.columnconfigure(0, weight=1)
+        content.rowconfigure((0, 4), weight=1)
+        self.wave = tk.Canvas(content, width=202, height=72, bg=NIGHT, highlightthickness=0)
+        heights = (3,5,8,4,10,17,8,6,13,24,38,22,12,27,48,65,39,18,12,32,49,30,16,9,21,14,6,10,5,3,2)
+        for i, h in enumerate(heights):
+            x = 11 + i * 6
+            color = ("#515482", "#767BCD", "#A9ADFF")[min(i, 30-i)//6]
+            self.wave.create_line(x, 36-h/2, x, 36+h/2, fill=color, width=3, capstyle="round")
+        self.wave.grid(row=1, column=0, pady=(0, 15))
+        caption = tk.Label(content, textvariable=self.subtitle, bg=NIGHT, fg=INK, justify="center",
+                           font=(FONT, 18, "bold"), wraplength=350)
+        caption.grid(row=2, column=0)
+        original = tk.Label(content, textvariable=self.original, bg=NIGHT, fg=MUTED,
+                            font=(FONT, 11), wraplength=350)
+        original.grid(row=3, column=0, pady=(10, 0))
+        content.bind("<Configure>", lambda e: [label.configure(wraplength=max(150, e.width-8))
+                                                for label in (caption, original)])
+        panel = tk.Frame(right, bg=PAPER, padx=20, pady=16, highlightthickness=1, highlightbackground=LINE)
+        panel.grid(row=1, column=0, sticky="ew", pady=(12, 0))
         self.readiness = tk.StringVar()
-        ttk.Label(panel, textvariable=self.readiness, foreground=SEA, font=(FONT, 10, "bold")).pack(anchor="w")
+        ttk.Label(panel, textvariable=self.readiness, foreground=SEA, font=(FONT, 11, "bold")).pack(anchor="w")
         info = ttk.Label(panel, textvariable=self.status, foreground=MUTED, wraplength=330)
-        info.pack(anchor="w", pady=(4, 7))
+        info.pack(anchor="w", pady=(5, 14))
         self.activity = ttk.Progressbar(panel, mode="indeterminate")
-        panel.bind("<Configure>", lambda e: info.configure(wraplength=max(170, e.width-32)))
+        panel.bind("<Configure>", lambda e: info.configure(wraplength=max(170, e.width-44)))
         actions = ttk.Frame(panel)
         actions.pack(fill="x")
+        ttk.Button(actions, text="모델별 사양", command=self.show_specs).pack(side="right", padx=(10, 0))
         self.go = ttk.Button(actions, text="자막 시작", style="Primary.TButton", command=self.primary_action)
-        self.go.pack(side="left")
-        ttk.Button(actions, text="모델별 사양", command=self.show_specs).pack(side="right")
+        self.go.pack(side="left", fill="x", expand=True)
         self.controls()
         root.protocol("WM_DELETE_WINDOW", self.close)
         root.after(75, self.poll)
@@ -199,6 +216,7 @@ class App:
         else:
             self.game_button.grid_remove()
             self.profile.grid_configure(columnspan=2)
+        self.program.configure(state="normal" if idle and self.base_ready else "disabled")
         self.refresh.configure(state="normal" if idle and self.base_ready else "disabled")
         self.detect_button.configure(state="disabled" if self.busy else "normal")
         self.mode_hint.configure(text=models.GUIDE[DEVICES[self.device.get()]])
@@ -208,7 +226,7 @@ class App:
         self.go.configure(state="disabled" if self.busy else "normal")
         device = DEVICES[self.device.get()]
         if self.process:
-            action, state = "자막 중지", "음성 입력 연결됨"
+            action, state = "자막 중지", self.input_state or "음성 입력 연결 중"
         elif not self.base_ready:
             action, state = "번역 엔진 설치", "첫 실행 준비"
         elif not self.engine_ready():
@@ -217,7 +235,12 @@ class App:
             action, state = "모델 설치", "선택한 모델 설치 필요"
         else:
             action, state = "자막 시작", "번역 준비 완료"
-        self.go.configure(text=action)
+        self.go.configure(text=action, style="Stop.TButton" if self.process else "Primary.TButton")
+        if not self.process:
+            self.badge.configure(text="●  대기 중", fg=MUTED, bg=FIELD)
+            self.wave.grid()
+            if self.subtitle.get() != "번역이 중단되었습니다.":
+                self.subtitle.set("자막을 시작해 주세요" if action == "자막 시작" else "번역 준비를 마쳐 주세요")
         self.readiness.set(state)
         if self.busy and not self.activity.winfo_manager():
             self.activity.pack(fill="x", pady=(8, 0))
@@ -322,6 +345,21 @@ class App:
                 self.events.put((None, {"kind": "done"}))
         threading.Thread(target=run, daemon=True).start()
 
+    def remember_input(self, event=None):
+        label = self.input.get()
+        if label in self.options:
+            self.save_prefs(dict(input=label, input_ref=self.options[label]))
+        self.controls()
+
+    def select_program(self, ref):
+        label = program_input.label(ref)
+        self.options = {k: v for k, v in self.options.items() if not program_input.selected(v)}
+        self.options[label] = ref
+        self.input.configure(values=list(self.options))
+        self.input.set(label)
+        self.status.set("선택한 프로그램과 하위 프로세스만 번역합니다. 전체 소리로 돌아가려면 음성 입력에서 스피커를 고르세요.")
+        self.remember_input()
+
     def refresh_devices(self):
         self.status.set("오디오 장치 확인 중…")
 
@@ -409,6 +447,8 @@ class App:
         self.detection = DetectionDialog(self.root, saved_detection(self.prefs), label,
                                          self.apply_detection, self.close_detection)
         if self.process is not None:
+            if self.program_state:
+                self.detection.program_status(self.program_state["message"], self.program_state["connected"])
             if not self.send_control(meter=True):
                 self.detection.unavailable("번역 작업이 종료되었습니다.")
         elif self.base_ready and label in self.options:
@@ -524,7 +564,7 @@ class App:
         source, target = self.source.get(), self.target.get()
         model, label = self.model.get(), self.input.get()
         if label not in self.options:
-            self.status.set("게임 소리가 나오는 스피커 또는 사용할 마이크를 선택하세요.")
+            self.status.set("게임 소리가 나오는 스피커, 프로그램 또는 마이크를 선택하세요.")
             return
         if source == target:
             self.status.set("서로 다른 입력 언어와 자막 언어를 선택하세요.")
@@ -549,6 +589,9 @@ class App:
             self.status.set(str(exc))
             return
         self.process = proc
+        self.input_state = ""
+        self.program_state = None
+        self.badge.configure(text="●  준비 중", fg=MINT)
         self.controls()
         self.original.set("")
         self.subtitle.set("음성을 기다리는 중")
@@ -586,6 +629,8 @@ class App:
             self.process = None
         self.controls()
         self.hide_overlay()
+        self.original.set("")
+        self.subtitle.set("자막을 시작해 주세요")
         self.status.set("중지됨 · 모델 메모리를 해제했습니다.")
 
     def close(self):
@@ -603,6 +648,8 @@ class App:
             if owner is not None and owner is self.preview:
                 if kind == "level":
                     self.detection.show_level(event["rms"])
+                elif kind == "program":
+                    self.detection.program_status(event["message"], event["connected"])
                 elif kind == "error":
                     self.detection.unavailable(event["message"])
                 elif kind == "exit":
@@ -643,15 +690,39 @@ class App:
                 if selected == self.prefs.get("input"):
                     previous = previous or self.prefs.get("input_ref")
                 self.options = event["options"]
+                if program_input.selected(previous):
+                    try:
+                        self.options[program_input.label(previous)] = previous
+                    except ValueError:
+                        self.status.set("저장된 프로그램 경로를 확인하고 다시 지정하세요.")
                 self.input.configure(values=list(self.options))
                 self.input.set(restored_input(self.options, selected, previous))
                 if not self.input.get() and not selected:
                     self.input.set(event.get("default", ""))
                 self.status.set(event.get("message") or "입력 장치를 확인한 뒤 자막을 시작하세요.")
+            elif kind == "program":
+                self.program_state = event
+                connected = event["connected"]
+                self.status.set(event["message"])
+                self.badge.configure(text="●  듣는 중" if connected else "●  연결 대기", fg="#86E5B5" if connected else "#F5C77B")
+                self.input_state = "프로그램 연결됨" if connected else "프로그램 연결 대기"
+                self.readiness.set(self.input_state)
+                if self.detection:
+                    self.detection.program_status(event["message"], connected)
+                if not connected:
+                    self.original.set("")
+                    self.subtitle.set("프로그램 연결을 기다리는 중")
+                    self.wave.grid()
+                elif not self.original.get():
+                    self.subtitle.set("음성을 기다리는 중")
             elif kind == "ready":
+                self.input_state = "음성 입력 연결됨"
+                self.readiness.set(self.input_state)
+                self.badge.configure(text="●  듣는 중", fg="#86E5B5")
                 self.status.set("듣는 중 · " + event["device"])
                 self.show_overlay()
             elif kind == "caption":
+                self.wave.grid_remove()
                 self.original.set(event["original"])
                 labels = []
                 if event.get("partial"):
@@ -677,6 +748,7 @@ class App:
                     self.pending_refresh = False
                     self.refresh_devices()
             elif kind == "exit":
+                self.original.set("")
                 if self.detection:
                     self.detection.unavailable("번역 입력 연결이 종료되었습니다.")
                 if self.subtitle.get() != "번역이 중단되었습니다.":

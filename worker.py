@@ -9,6 +9,7 @@ import time
 
 from engine import Engine, LANGUAGES, PROFILES, configure
 from models import SIZES, available_models
+from capture import program_input
 from capture.continuous import LIVE_DEFAULTS, SpeechSegmenter, live_settings
 
 _OUTPUT = threading.Lock()
@@ -91,6 +92,9 @@ def devices():
 
 def open_input(selection, callback):
     from capture.loopback import LoopbackStream, is_loopback
+    if program_input.selected(selection):
+        stream = program_input.ProgramStream(selection, callback)
+        return stream, stream.rate
     if is_loopback(selection):
         stream = LoopbackStream(selection, callback)
         return stream, stream.rate
@@ -103,12 +107,23 @@ def open_input(selection, callback):
     return stream, rate
 
 
+def report_program(stream, previous):
+    status = getattr(stream, "status", None)
+    if isinstance(stream, program_input.ProgramStream) and status != previous:
+        emit("program", message=status, connected=stream.connected.is_set())
+        return status
+    return previous
+
+
 def preview(selection, control):
     import numpy as np
     from capture.loopback import is_loopback
     errors = queue.SimpleQueue()
 
     def measure(data, frames, timing, status):
+        if status == program_input.DISCONNECTED:
+            control.level = 0.0
+            return
         if not frames:
             if status:
                 errors.put(str(status))
@@ -120,7 +135,9 @@ def preview(selection, control):
     stream, _ = open_input(selection, measure)
     try:
         stream.start()
+        previous = None
         while True:
+            previous = report_program(stream, previous)
             try:
                 error = errors.get(timeout=.25)
             except queue.Empty:
@@ -138,10 +155,16 @@ def listen(engine, selection, source, target, control):
 
     clips = queue.Queue(maxsize=1)
     errors = queue.SimpleQueue()
+    generation = 0
     dropped = 0
 
     def capture(data, frames, timing, status):
-        nonlocal dropped
+        nonlocal dropped, generation
+        if status == program_input.DISCONNECTED:
+            generation += 1
+            segmenter.reset()
+            control.level = 0.0
+            return
         if status:
             if not frames:
                 errors.put(str(status))
@@ -155,7 +178,7 @@ def listen(engine, selection, source, target, control):
                     dropped += 1
                 except queue.Empty:
                     pass
-                clips.put_nowait(clip)
+                clips.put_nowait((generation, clip))
         if control.meter:
             control.level = segmenter.level
 
@@ -171,11 +194,15 @@ def listen(engine, selection, source, target, control):
         divisor = math.gcd(rate, 16000)
         stream.start()
         emit("ready", device=engine.device_name)
+        previous = None
         while True:
+            previous = report_program(stream, previous)
             if not errors.empty():
                 raise RuntimeError(errors.get())
             try:
-                clip = clips.get(timeout=.25)
+                epoch, clip = clips.get(timeout=.25)
+                if epoch != generation:
+                    continue
             except queue.Empty:
                 if not is_loopback(selection) and not stream.active:
                     raise RuntimeError("입력 장치가 중지되었습니다. 다시 선택하세요.")
@@ -184,7 +211,7 @@ def listen(engine, selection, source, target, control):
             if rate != 16000:
                 samples = resample_poly(samples, 16000 // divisor, rate // divisor)
             caption = engine.caption(samples, source, target)
-            if caption:
+            if caption and epoch == generation:
                 emit("caption", original=caption[0], translation=caption[1], dropped=dropped,
                      delay=round(time.monotonic() - clip["released_at"], 2),
                      warnings=engine.warnings, partial=engine.partial)

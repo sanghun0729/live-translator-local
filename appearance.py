@@ -1,13 +1,16 @@
-"""Shared desktop colors and controls."""
+"""Desktop palette and native Tk controls, shared by all translator windows."""
 from tkinter import ttk
 
-BG = "#EEF2F4"
-PAPER = "#FFFFFF"
-INK = "#142A35"
-MUTED = "#526974"
-SEA = "#126B61"
-MINT = "#85E7C8"
-NIGHT = "#132B37"
+BG = "#101114"
+PAPER = "#191A20"
+INK = "#F4F5FA"
+MUTED = "#ADB0BF"
+SEA = "#BABFFF"
+MINT = "#A9ADFF"
+NIGHT = "#14151B"
+LINE = "#34353F"
+FIELD = "#23242D"
+ACCENT = "#5964CE"
 FONT = "Malgun Gothic"
 
 
@@ -16,17 +19,38 @@ def theme(root):
     style.theme_use("clam")
     root.configure(bg=BG)
     root.option_add("*Font", (FONT, 10))
-    style.configure(".", font=(FONT, 10), background=PAPER, foreground=INK)
+    for key, value in {"background": FIELD, "foreground": INK, "selectBackground": ACCENT,
+                       "selectForeground": INK, "insertBackground": INK}.items():
+        root.option_add("*" + key, value)
+    style.configure(".", font=(FONT, 10), background=PAPER, foreground=INK, bordercolor=LINE,
+                    lightcolor=LINE, darkcolor=LINE, troughcolor=BG, arrowcolor=MUTED, focuscolor=MINT)
     style.configure("TLabel", background=PAPER)
     style.configure("TFrame", background=PAPER)
-    style.configure("TCheckbutton", background=PAPER, padding=3)
-    style.configure("TButton", padding=(10, 6), background="#E5EDEE", borderwidth=0,
-                    focusthickness=1, focuscolor=SEA)
-    style.map("TButton", background=[("active", "#D3E5E3")], foreground=[("disabled", "#819098")])
-    style.configure("Primary.TButton", font=(FONT, 10, "bold"), background=SEA, foreground="white", padding=(15, 9))
-    style.map("Primary.TButton", background=[("disabled", "#C4D0D3"), ("active", "#0B574F")],
-              foreground=[("disabled", "#53666F"), ("!disabled", "white")])
-    style.configure("TCombobox", padding=(7, 4), arrowsize=13, borderwidth=1, bordercolor="#CDD8DC")
-    style.map("TCombobox", fieldbackground=[("readonly", "#F5F8F9")], foreground=[("readonly", INK)])
+    style.configure("TCheckbutton", padding=3, indicatorbackground=FIELD, indicatorforeground=INK)
+    style.map("TCheckbutton", background=[("active", FIELD)], foreground=[("disabled", "#858897")],
+              indicatorbackground=[("selected", ACCENT)])
+    style.configure("TButton", padding=(9, 6), background=FIELD, borderwidth=1, relief="flat")
+    style.map("TButton", background=[("disabled", PAPER), ("pressed", LINE), ("active", "#30313D")],
+              bordercolor=[("focus", MINT), ("active", "#56586A")], foreground=[("disabled", "#868997")])
+    style.configure("Source.TButton", foreground="#D4D6FF", background="#303250")
+    style.configure("Primary.TButton", font=(FONT, 11, "bold"), background=ACCENT, foreground="white",
+                    borderwidth=0, padding=(16, 10))
+    style.map("Primary.TButton", background=[("disabled", LINE), ("active", "#6872DE")],
+              foreground=[("disabled", MUTED), ("!disabled", "white")])
+    style.configure("Stop.TButton", background="#813744", foreground="white", padding=(16, 10),
+                    font=(FONT, 11, "bold"))
+    style.map("Stop.TButton", background=[("active", "#994355")])
+    for name in ("TCombobox", "TEntry", "TSpinbox"):
+        style.configure(name, padding=(7, 5), arrowsize=13, fieldbackground=FIELD, background=FIELD,
+                        insertcolor=INK, selectbackground=ACCENT, selectforeground=INK)
+        style.map(name, fieldbackground=[("disabled", PAPER), ("readonly", FIELD)],
+                  foreground=[("disabled", MUTED), ("readonly", INK)], bordercolor=[("focus", MINT)],
+                  background=[("active", LINE), ("readonly", FIELD)])
     style.configure("Heading.TLabel", font=(FONT, 15, "bold"), foreground=INK)
-    style.configure("TSeparator", background="#CFDADC")
+    style.configure("TSeparator", background=LINE)
+    style.configure("Treeview", background=NIGHT, fieldbackground=NIGHT, rowheight=30)
+    style.configure("Treeview.Heading", background=FIELD, foreground=MUTED, padding=6)
+    style.map("Treeview", background=[("selected", ACCENT)], foreground=[("selected", "white")])
+    style.map("Treeview.Heading", background=[("active", LINE)])
+    style.configure("Horizontal.TProgressbar", background=MINT)
+    style.configure("Horizontal.TScale", background=MINT)

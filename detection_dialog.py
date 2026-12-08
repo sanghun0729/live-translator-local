@@ -16,6 +16,7 @@ class DetectionDialog(tk.Toplevel):
         self.protocol("WM_DELETE_WINDOW", close)
         self.bind("<Escape>", lambda _: close())
         self.level = None
+        self.waiting = False
         self.preview_error = False
         self.threshold = tk.DoubleVar(self)
         self.silence = tk.DoubleVar(self)
@@ -72,7 +73,15 @@ class DetectionDialog(tk.Toplevel):
         self.pause_label.set(f"말끝 대기 시간    {self.values().silence_seconds:.2f}초")
         self.draw()
 
+    def program_status(self, message, connected):
+        self.waiting = not connected
+        self.level = None
+        self.readout.set(message)
+        self.draw()
+
     def show_level(self, rms):
+        if self.waiting:
+            return
         self.level = 20*math.log10(rms) if rms > 0 else -math.inf
         value = f"{self.level:.1f} dBFS" if rms > 0 else "무음"
         self.readout.set(f"{value}    ·    세로선은 감지 시작 기준")

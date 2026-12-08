@@ -1,6 +1,6 @@
 # Live Translator Local
 
-게임에서 들리는 외국어 음성을 Windows PC에서 바로 번역해 자막으로 띄웁니다. 헤드셋으로 듣는 게임 소리와 마이크 중 하나를 선택할 수 있습니다. 영어, 한국어, 일본어, 중국어(간체)를 지원합니다. 모델 설치를 마치면 인터넷 연결 없이 번역할 수 있습니다.
+게임에서 들리는 외국어 음성을 Windows PC에서 바로 번역해 자막으로 띄웁니다. 게임 하나의 소리, 스피커로 듣는 전체 소리, 마이크 중 하나를 선택할 수 있습니다. 영어, 한국어, 일본어, 중국어(간체)를 지원합니다. 모델 설치를 마치면 인터넷 연결 없이 번역할 수 있습니다.
 
 [Windows 10·11 x64용 EXE 받기](https://github.com/sanghun0729/live-translator-local/releases/latest/download/LiveTranslatorLocal.exe) · [릴리스와 변경 내용](https://github.com/sanghun0729/live-translator-local/releases/latest) · [공개 SBOM](sbom.cdx.json)
 
@@ -19,6 +19,20 @@
 ## 게임 소리를 자막으로 보기
 
 ![NVIDIA 하이브리드와 경량 번역기를 선택한 메인 화면](docs/screenshots/setup.png)
+
+### 게임이나 프로그램 하나만 번역하기
+
+1. 자막이 실행 중이라면 먼저 중지하고 `프로그램 지정`을 누릅니다.
+2. 실행 중인 프로그램의 이름을 검색하고 위치를 확인한 뒤 `이 프로그램 선택`을 누릅니다. 아직 실행하지 않았다면 `실행 파일 찾기`로 EXE를 지정할 수 있습니다.
+3. `음성 감지 설정`에서 입력 레벨을 확인하고 `자막 시작`을 누릅니다. 게임과 Discord가 같은 헤드셋으로 출력돼도 선택한 프로그램과 하위 프로세스의 소리만 받습니다.
+
+![프로그램 이름과 실행 경로를 확인하는 선택 창](docs/screenshots/program.png)
+
+게임 런처와 실제 게임이 별도 프로세스라면 소리를 내는 게임 EXE를 선택하세요. 브라우저는 여러 탭이 한 프로세스를 공유할 수 있어 탭 하나만 분리할 수 없습니다. 같은 경로의 독립 실행 인스턴스가 여러 개면 하나만 남겨 주세요.
+
+선택한 경로는 이 PC에 저장됩니다. 프로그램을 종료하면 연결을 기다리고 같은 경로에서 다시 실행하면 자동으로 연결합니다. 업데이트로 EXE 경로가 바뀌면 다시 지정하세요. 연결이 실패해도 다른 프로그램의 소리나 마이크로 자동 전환하지 않습니다. 전체 소리를 다시 받으려면 `음성 입력`에서 스피커를 고르세요.
+
+[Microsoft의 프로그램별 오디오 캡처 예제](https://learn.microsoft.com/en-us/samples/microsoft/windows-classic-samples/applicationloopbackaudio-sample/)는 Windows 빌드 20348 이상을 명시합니다. 개발 PC의 Windows 10 빌드 19045에서도 두 프로그램의 소리 분리와 재연결을 확인했습니다. Windows 환경이나 프로그램 권한에 따라 연결되지 않을 수 있습니다.
 
 ### 내 PC에 맞는 연산 방식 고르기
 
@@ -63,7 +77,7 @@ tiny로 처음 설치할 때 모델과 경량 실행 환경을 합해 157.6 MB�
 
 Ryzen 7 5800H에서 게임 음성 19초를 세 구간으로 나눠 예열 후 세 차례 측정했습니다. v0.8.0에서 tiny + NLLB와 tiny + Bergamot의 전체 구간 처리 시간 중앙값은 각각 4.61초와 2.14초, CPU 사용시간은 8.13 CPU초와 3.45 CPU초였습니다. 영어 전사 오류는 모두 8/59였습니다. 게임을 함께 실행한 FPS는 미측정입니다. [이전 비교와 번역 품질 사례](reports/게임%20자막%20저자원%20추론.md)
 
-`음성 입력`에서 게임 소리가 나오는 헤드셋이나 스피커를 고릅니다. 내 목소리를 번역하려면 마이크를 고릅니다. 게임과 Discord를 서로 다른 장치로 출력하면 게임 소리만 선택할 수 있습니다. `말하는 언어`는 들리는 말의 언어, `자막 언어`는 화면에서 읽을 언어입니다.
+`음성 입력`에서 게임 소리가 나오는 헤드셋이나 스피커를 고릅니다. 내 목소리를 번역하려면 마이크를 고릅니다. `말하는 언어`는 들리는 말의 언어, `자막 언어`는 화면에서 읽을 언어입니다.
 
 번역 모드는 처음에 `일반`으로 설정됩니다. Squad에서는 `밀리터리 게임`을 선택하세요. 영어 → 한국어에서는 짧은 무전 응답인 “Copy that.”을 “확인.”으로 표시하고, 게임 문맥에 맞는 지명·역할명·분대 번호를 처리합니다. 한국어 → 영어에서도 분대 번호를 교정합니다. 일본어·중국어가 포함된 조합은 기본 번역을 사용합니다.
 
@@ -89,7 +103,7 @@ CPU와 NVIDIA에서 tiny는 이 모드의 음성 인식 후보를 3개 비교합
 
 ### 음성 감지 설정
 
-게임 소리가 나오는 장치나 마이크를 고르고 `음성 감지 설정`을 엽니다. 말을 하거나 게임 소리를 재생하면 현재 입력 레벨이 움직입니다. 흰색 세로선은 발화 감지를 시작하는 기준입니다. 자막을 시작하기 전에도 레벨을 확인할 수 있습니다.
+프로그램, 스피커 또는 마이크를 고르고 `음성 감지 설정`을 엽니다. 말을 하거나 게임 소리를 재생하면 현재 입력 레벨이 움직입니다. 흰색 세로선은 발화 감지를 시작하는 기준입니다. 자막을 시작하기 전에도 레벨을 확인할 수 있습니다.
 
 ![현재 입력 레벨과 감지 기준선, 말끝 대기 시간, 기본값 복원 버튼](docs/screenshots/detection.png)
 
@@ -166,6 +180,8 @@ NVIDIA Turbo의 음성 모델은 1,621.7 MB입니다. NLLB가 설치된 PC에서
 게임이 GPU를 많이 쓰면 CPU · tiny · 2스레드로 시작해 보세요. 게임에서 CPU 사용량이 높고 VRAM에 여유가 있다면 GPU로 바꿔 같은 장면에서 비교하세요. 모델 테스트는 게임 FPS를 측정하지 않습니다. 실제 프레임 영향을 보려면 같은 구간에서 자막을 켜고 끈 뒤 평균 FPS와 1% low, 자막 지연을 함께 비교하세요. 처리가 밀릴 때는 가장 최근 발화를 우선합니다.
 
 ## 파일과 라이선스
+
+화면은 [VoltAgent의 Linear 디자인 분석](https://github.com/VoltAgent/awesome-design-md/blob/main/design-md/linear.app/DESIGN.md)을 참고했습니다. 어두운 배경에 밝은 자막을 배치하고 시작 버튼과 선택 항목에 보라색을 사용합니다.
 
 - 선택 설치하는 영한 모델은 Mozilla Bergamot base-memory 3.1, WebAssembly는 3.0입니다. 모델은 압축된 상태로 보관하고 시작할 때 메모리에 풉니다. 모델·엔진·JavaScript의 MPL 2.0 전문은 설치 폴더의 `assets/Mozilla-MPL-2.0.txt`에, Node.js와 포함 라이브러리의 고지는 모델 폴더의 `bergamot-node/24.23.0/node.zip` 안 `LICENSE`에 있습니다. [Mozilla 모델](https://firefox.settings.services.mozilla.com/v1/buckets/main/collections/translations-models-v2/records?sourceLanguage=en&targetLanguage=ko) · [엔진 소스](https://github.com/mozilla/translations/tree/eea6e5a80aa4ddd86d9cc35ce9a65b79aa3ab96d) · [JavaScript 원본](https://github.com/mozilla-firefox/firefox/blob/48d55cf7ec80093903e2ef7f58b61a84a22ef716/toolkit/components/translations/bergamot-translator/bergamot-translator.js) · [Node 배포 고지](https://github.com/nodejs/node/blob/v24.23.0/LICENSE)
 

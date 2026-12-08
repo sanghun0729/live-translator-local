@@ -3,7 +3,7 @@ import os
 import sys
 from pathlib import Path
 
-from models import COHERE, RADEON_EN, installed, model_dir, requirements
+from models import CUDA_MODES, COHERE, RADEON_EN, installed, model_dir, requirements
 
 PROFILES = {"일반": "general", "밀리터리 게임": "military"}
 
@@ -61,34 +61,39 @@ class Engine:
         for key in requirements(device, [model], translator):
             if not installed(key):
                 raise ValueError(f"{key} 모델 파일이 필요합니다. 모델 설치를 실행하세요.")
-        self.dll_handles = gpu_libraries() if device == "cuda" and sys.platform == "win32" else []
+        asr_device = "cuda" if device in CUDA_MODES else device
+        self.dll_handles = gpu_libraries() if asr_device == "cuda" and sys.platform == "win32" else []
         import ctranslate2
         import sentencepiece
         from faster_whisper import WhisperModel
 
-        mt_device = "cpu" if device == "vulkan" else device
-        if mt_device == "cuda" and ctranslate2.get_cuda_device_count() == 0:
+        mt_device = "cuda" if device == "cuda" else "cpu"
+        if asr_device == "cuda" and ctranslate2.get_cuda_device_count() == 0:
             raise RuntimeError("CUDA에서 NVIDIA GPU를 찾을 수 없습니다. NVIDIA 드라이버를 확인하세요.")
         precision = compute_type(mt_device, ctranslate2.get_supported_compute_types(mt_device))
+        speech_precision = (compute_type("cuda", ctranslate2.get_supported_compute_types("cuda"))
+                            if device == "hybrid" and model not in COHERE else precision)
         self.radeon = device == "vulkan"
         if model in COHERE:
             from cohere_asr import Cohere
-            self.asr = Cohere(model, device, threads)
-            self.device_name = device.upper() + " · Cohere"
+            self.asr = Cohere(model, asr_device, threads)
+            self.device_name = asr_device.upper() + " · Cohere"
         elif self.radeon:
             from vulkan_asr import RadeonWhisper
             self.asr = RadeonWhisper(model, threads)
             self.device_name = self.asr.device_name
         else:
-            self.asr = WhisperModel(str(model_dir(model)), device=device, compute_type=precision,
+            self.asr = WhisperModel(str(model_dir(model)), device=asr_device, compute_type=speech_precision,
                                     cpu_threads=threads, num_workers=1, local_files_only=True)
-            self.device_name = "CUDA (FP16)" if precision == "float16" else device.upper()
+            self.device_name = "CUDA (FP16)" if speech_precision == "float16" else asr_device.upper()
         self.bergamot = None
         if translator == "bergamot":
             from bergamot import Bergamot
             self.bergamot = Bergamot()
-            self.device_name = "CPU · Bergamot"
+            self.device_name += " → CPU · Bergamot"
             return
+        if device in ("hybrid", "vulkan"):
+            self.device_name += " → CPU · NLLB"
         path = model_dir("nllb")
         self.tokenizer = sentencepiece.SentencePieceProcessor(model_file=str(path / "sentencepiece.bpe.model"))
         self.mt = ctranslate2.Translator(str(path), device=mt_device, compute_type=precision,

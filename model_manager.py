@@ -60,7 +60,128 @@ def test_one(size, device, threads, cancel, profile="general", game_args=(), tra
                 proc.kill()
 
 
-class ModelManager:
+class TestDialog:
+    """Shared approval, cancellation and sequential worker lifecycle for both comparisons."""
+
+    def format_score(self, result):
+        return f"{result['seconds']:.2f}초 · 영어 오류 {result['errors']}/{result['words']}단어"
+
+    def destroyed(self, event):
+        if event.widget is self.win:
+            self.cancel.set()
+            self.win.after_cancel(self.timer)
+
+    def controls(self, busy):
+        self.busy = busy
+        for widget in self.inputs:
+            widget.configure(state="disabled" if busy else "normal")
+        self.stop.configure(state="normal" if busy else "disabled")
+        self.use.configure(state="normal" if not busy and self.choice else "disabled")
+
+    def close(self):
+        self.cancel.set()
+        if self.busy:
+            self.message.set("진행 중인 작업을 취소하는 중…")
+            self.close_pending = True
+        else:
+            self.win.destroy()
+
+    def use_choice(self):
+        if self.choice:
+            self.apply(self.choice)
+            self.win.destroy()
+
+    def background(self, fn):
+        def run():
+            try:
+                fn()
+            except Exception as exc:
+                self.events.put(("done", str(exc)))
+        threading.Thread(target=run, daemon=True).start()
+
+    def clear_scores(self):
+        for score in self.scores.values():
+            score.set("—")
+
+    def prepare(self, mode):
+        sizes = [s for s in self.sizes if self.checked[s].get()]
+        if not sizes:
+            self.message.set("비교하거나 설치할 항목을 한 개 이상 선택하세요.")
+            return
+        self.cancel.clear()
+        self.choice = None
+        self.results = {}
+        self.clear_scores()
+        self.controls(True)
+        self.message.set("설치된 파일을 검증하고 필요한 다운로드 용량을 계산하는 중…")
+
+        def plan():
+            files = {}
+            for key in self.dependencies(sizes):
+                if self.cancel.is_set():
+                    raise InterruptedError("취소했습니다.")
+                files[key] = needed(key, verify=True)
+            self.events.put(("plan", (mode, sizes, files)))
+        self.background(plan)
+
+    def execute(self, mode, sizes, plan):
+        def status(message):
+            self.events.put(("status", message))
+
+        def run():
+            for key, files in plan.items():
+                if files:
+                    install(key, status, files=files, cancelled=self.cancel.is_set)
+            if mode == "test":
+                for size in sizes:
+                    if self.cancel.is_set():
+                        raise InterruptedError("테스트를 취소했습니다.")
+                    status(f"{self.title_for(size)} 로딩 · 예열 1회, 측정 3회 진행 중…")
+                    try:
+                        result = self.measure(size)
+                    except InterruptedError:
+                        raise
+                    except Exception as exc:
+                        self.events.put(("failed", (size, str(exc))))
+                    else:
+                        self.events.put(("score", (size, result)))
+                self.events.put(("recommend", None))
+            else:
+                self.events.put(("done", "선택한 모델과 공통 파일이 설치되었습니다."))
+        self.background(run)
+
+    def poll(self):
+        while not self.events.empty():
+            kind, value = self.events.get()
+            if kind == "plan":
+                mode, sizes, plan = value
+                if self.cancel.is_set() or (any(plan.values()) and not messagebox.askyesno(
+                        "다운로드 확인", approval_text(plan), parent=self.win, default="no")):
+                    self.events.put(("done", "취소했습니다."))
+                else:
+                    self.execute(mode, sizes, plan)
+            elif kind == "status":
+                self.message.set(value)
+            elif kind == "failed":
+                size, reason = value
+                self.scores[size].set(f"실패 · {reason}")
+            elif kind == "score":
+                size, result = value
+                self.results[size] = result
+                self.scores[size].set(self.format_score(result))
+            elif kind == "recommend":
+                self.events.put(("done", self.recommendation()))
+            elif kind == "done":
+                self.message.set(value)
+                self.refresh()
+                self.controls(False)
+                if self.close_pending:
+                    self.win.destroy()
+                    return
+        self.timer = self.win.after(80, self.poll)
+
+
+class ModelManager(TestDialog):
     def __init__(self, parent, device, device_label, threads, selected, apply, connect=None, profile="general",
                  game_args=(), source="en", translator="nllb"):
         self.sizes = available_models(device, source)
@@ -140,11 +261,6 @@ class ModelManager:
         self.timer = win.after(80, self.poll)
         win.bind("<Destroy>", self.destroyed)
 
-    def destroyed(self, event):
-        if event.widget is self.win:
-            self.cancel.set()
-            self.win.after_cancel(self.timer)
-
     def refresh(self):
         for key, status in self.states.items():
             missing = needed(key)
@@ -154,112 +270,17 @@ class ModelManager:
                 label = "일부 설치" if len(missing) < len(CATALOG[key]["files"]) else "미설치"
                 status.set(f"{label} · {volume(sum(missing.values()))} 필요")
 
-    def controls(self, busy):
-        self.busy = busy
-        for widget in self.inputs:
-            widget.configure(state="disabled" if busy else "normal")
-        self.stop.configure(state="normal" if busy else "disabled")
-        self.use.configure(state="normal" if not busy and self.choice else "disabled")
+    def dependencies(self, sizes):
+        return requirements(self.device, sizes, self.translator)
 
-    def close(self):
-        self.cancel.set()
-        if self.busy:
-            self.message.set("진행 중인 작업을 취소하는 중…")
-            self.close_pending = True
-        else:
-            self.win.destroy()
+    def title_for(self, size):
+        return size
 
-    def use_choice(self):
-        if self.choice:
-            self.apply(self.choice)
-            self.win.destroy()
+    def measure(self, size):
+        return test_one(size, self.device, self.threads, self.cancel, self.profile, self.game_args, self.translator)
 
-    def background(self, fn):
-        def run():
-            try:
-                fn()
-            except Exception as exc:
-                self.events.put(("done", str(exc)))
-        threading.Thread(target=run, daemon=True).start()
-
-    def prepare(self, mode):
-        sizes = [s for s in self.sizes if self.checked[s].get()]
-        if not sizes:
-            self.message.set("모델을 한 개 이상 선택하세요.")
-            return
-        self.cancel.clear()
-        self.choice = None
-        self.results = {}
-        for score in self.scores.values():
-            score.set("—")
-        self.controls(True)
-        self.message.set("설치된 파일을 검증하고 필요한 다운로드 용량을 계산하는 중…")
-
-        def plan():
-            files = {}
-            for key in requirements(self.device, sizes, self.translator):
-                if self.cancel.is_set():
-                    raise InterruptedError("취소했습니다.")
-                files[key] = needed(key, verify=True)
-            self.events.put(("plan", (mode, sizes, files)))
-        self.background(plan)
-
-    def execute(self, mode, sizes, plan):
-        def status(message):
-            self.events.put(("status", message))
-
-        def run():
-            for key, files in plan.items():
-                if files:
-                    install(key, status, files=files, cancelled=self.cancel.is_set)
-            if mode == "test":
-                for size in sizes:
-                    if self.cancel.is_set():
-                        raise InterruptedError("테스트를 취소했습니다.")
-                    status(f"{size} 모델 로딩 · 예열 1회, 측정 3회 진행 중…")
-                    try:
-                        result = test_one(size, self.device, self.threads, self.cancel, self.profile, self.game_args,
-                                          self.translator)
-                    except InterruptedError:
-                        raise
-                    except Exception as exc:
-                        self.events.put(("failed", (size, str(exc))))
-                    else:
-                        self.events.put(("score", (size, result)))
-                self.events.put(("recommend", None))
-            else:
-                self.events.put(("done", "선택한 모델과 공통 파일이 설치되었습니다."))
-        self.background(run)
-
-    def poll(self):
-        while not self.events.empty():
-            kind, value = self.events.get()
-            if kind == "plan":
-                mode, sizes, plan = value
-                if self.cancel.is_set() or (any(plan.values()) and not messagebox.askyesno(
-                        "다운로드 확인", approval_text(plan), parent=self.win, default="no")):
-                    self.events.put(("done", "취소했습니다."))
-                else:
-                    self.execute(mode, sizes, plan)
-            elif kind == "status":
-                self.message.set(value)
-            elif kind == "failed":
-                size, reason = value
-                self.scores[size].set(f"실패 · {reason}")
-            elif kind == "score":
-                size, result = value
-                self.results[size] = result
-                self.scores[size].set(f"{result['seconds']:.2f}초 · 영어 오류 {result['errors']}/{result['words']}단어")
-            elif kind == "recommend":
-                self.choice, reason = recommend(self.results)
-                label = f"추천 모델 {self.choice} · " if self.choice else ""
-                device = self.results.get(self.choice, {}).get("device")
-                self.events.put(("done", label + reason + (f" · {device}" if device else "")))
-            elif kind == "done":
-                self.message.set(value)
-                self.refresh()
-                self.controls(False)
-                if self.close_pending:
-                    self.win.destroy()
-                    return
-        self.timer = self.win.after(80, self.poll)
+    def recommendation(self):
+        self.choice, reason = recommend(self.results)
+        label = f"추천 모델 {self.choice} · " if self.choice else ""
+        device = self.results.get(self.choice, {}).get("device")
+        return label + reason + (f" · {device}" if device else "")

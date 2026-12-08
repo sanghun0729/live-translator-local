@@ -25,7 +25,7 @@ from models import ROOT, installed, requirements
 from model_manager import ModelManager
 
 PREFS = Path(os.getenv("LOCALAPPDATA", Path.home())) / "LiveTranslatorLocal" / "settings.json"
-DEVICES = {"CPU": "cpu", "NVIDIA GPU": "cuda", "Radeon Vulkan (번역은 CPU)": "vulkan"}
+DEVICES = models.DEVICES
 LANG = {label: key for key, (label, _) in LANGUAGES.items()}
 
 
@@ -35,8 +35,8 @@ class App:
         root.title("Live Translator Local")
         theme(root)
         root.iconbitmap(str(ROOT / "assets/app.ico"))
-        root.minsize(750, 565)
-        root.geometry(f"{min(900, root.winfo_screenwidth()-35)}x{min(585, root.winfo_screenheight()-90)}")
+        root.minsize(820, 648)
+        root.geometry(f"{min(960, root.winfo_screenwidth()-35)}x{min(680, root.winfo_screenheight()-90)}")
         self.base_ready = setup_runtime.matches(setup_runtime.BASE)
         self.repair_base = False
         self.cuda_ready = setup_runtime.matches(setup_runtime.NVIDIA)
@@ -61,6 +61,8 @@ class App:
         except (OSError, ValueError):
             prefs = {}
         self.prefs = prefs if isinstance(prefs, dict) else {}
+        if self.prefs.get("device") == "Radeon Vulkan (번역은 CPU)":
+            self.prefs["device"] = "하이브리드 · Radeon"
         saved_folder = self.prefs.get("models_folder")
         if isinstance(saved_folder, str) and Path(saved_folder).is_dir():
             models.MODELS = Path(saved_folder)
@@ -118,6 +120,10 @@ class App:
         self.game_button.grid(row=11, column=1, sticky="ew", padx=(0, 4))
         self.download = ttk.Button(left, text="모델 관리 · PC 테스트", command=self.install_models)
         self.download.grid(row=12, column=0, columnspan=2, sticky="ew", pady=(14, 0))
+        self.compare = ttk.Button(left, text="CPU · GPU · 하이브리드 비교 및 추천", command=self.compare_modes)
+        self.compare.grid(row=13, column=0, columnspan=2, sticky="ew", pady=(5, 0))
+        self.mode_hint = ttk.Label(left, wraplength=310, foreground=MUTED, justify="left")
+        self.mode_hint.grid(row=14, column=0, columnspan=2, sticky="w", pady=(7, 0))
         for box in (self.model, self.device, self.source, self.target, self.input):
             box.bind("<<ComboboxSelected>>", lambda _: self.controls())
 
@@ -195,6 +201,8 @@ class App:
             self.profile.grid_configure(columnspan=2)
         self.refresh.configure(state="normal" if idle and self.base_ready else "disabled")
         self.detect_button.configure(state="disabled" if self.busy else "normal")
+        self.mode_hint.configure(text=models.GUIDE[DEVICES[self.device.get()]])
+        self.compare.configure(state="normal" if idle and self.base_ready else "disabled")
         self.download.configure(state="normal" if idle and self.engine_ready() else "disabled")
         self.update_button.configure(state="normal" if idle and not self.checking else "disabled")
         self.go.configure(state="disabled" if self.busy else "normal")
@@ -231,13 +239,13 @@ class App:
                                                       self.translation_engine()))
 
     def engine_ready(self):
-        return self.base_ready and (DEVICES[self.device.get()] != "cuda" or self.cuda_ready)
+        return self.base_ready and (DEVICES[self.device.get()] not in models.CUDA_MODES or self.cuda_ready)
 
     def primary_action(self):
         if self.process:
             self.stop()
         elif not self.engine_ready():
-            self.install_components(DEVICES[self.device.get()] == "cuda")
+            self.install_components(DEVICES[self.device.get()] in models.CUDA_MODES)
         elif not self.models_ready():
             self.install_models()
         else:
@@ -326,6 +334,21 @@ class App:
             event = json.loads(result.stdout)
             self.events.put((None, event))
         self.background(refresh)
+
+    def compare_modes(self):
+        from mode_comparison import ModeComparison
+        ModeComparison(self.root, self.model.get(), int(self.threads.get()), LANG[self.source.get()],
+                       LANG[self.target.get()], self.cuda_ready, DEVICES[self.device.get()],
+                       self.translation_engine(), PROFILES[self.profile.get()], self.game_args(), self.apply_mode)
+
+    def apply_mode(self, choice):
+        device, translator = choice
+        self.device.set(next(k for k, v in DEVICES.items() if v == device))
+        self.preferred_translator = next(k for k, v in models.TRANSLATORS.items() if v == translator)
+        self.controls()
+        if self.save_prefs(dict(device=self.device.get(), translator=self.preferred_translator,
+                                model=self.model.get(), source=self.source.get(), target=self.target.get())):
+            self.status.set("추천 방식 적용 · " + self.device.get() + " · " + self.translator.get())
 
     def install_models(self):
         ModelManager(self.root, DEVICES[self.device.get()], self.device.get(), int(self.threads.get()),

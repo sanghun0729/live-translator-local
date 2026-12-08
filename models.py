@@ -19,12 +19,22 @@ SIZES = ("tiny", "base", RADEON_EN, "small", TURBO, *COHERE)
 TRANSLATORS = {"다국어 · NLLB": "nllb", "경량 · Bergamot": "bergamot"}
 
 
+CUDA_MODES = ("cuda", "hybrid")
+DEVICES = {"CPU": "cpu", "NVIDIA GPU": "cuda", "하이브리드 · NVIDIA": "hybrid", "하이브리드 · Radeon": "vulkan"}
+GUIDE = {
+    "cpu": "GPU를 게임에 남깁니다. 큰 모델은 CPU 부하와 자막 지연이 커질 수 있습니다.",
+    "cuda": "인식과 번역을 NVIDIA에서 처리합니다. CPU 부담이 줄지만 게임과 VRAM을 나눠 씁니다.",
+    "hybrid": "NVIDIA로 인식하고 CPU로 번역합니다. 번역용 VRAM을 아끼지만 CPU 부하가 늘어납니다.",
+    "vulkan": "Radeon Vulkan으로 인식하고 CPU로 번역합니다. 내장 GPU는 RAM을 공유하며 Whisper만 지원합니다.",
+}
+
+
 def supports_bergamot(device, source, target):
-    return (device, source, target) == ("cpu", "en", "ko")
+    return device in ("cpu", "hybrid", "vulkan") and (source, target) == ("en", "ko")
 
 
 def available_models(device, source="en"):
-    if device == "cuda":
+    if device in CUDA_MODES:
         return (*MULTILINGUAL, TURBO, *COHERE)
     if device == "vulkan" and source == "en":
         return ("tiny", "base", RADEON_EN, "small")
@@ -32,14 +42,14 @@ def available_models(device, source="en"):
 
 
 def requirements(device, sizes, translator="nllb"):
-    if translator not in TRANSLATORS.values() or (translator == "bergamot" and device != "cpu"):
-        raise ValueError("Bergamot은 CPU 영어→한국어에서 사용할 수 있습니다.")
+    if translator not in TRANSLATORS.values() or (translator == "bergamot" and device not in ("cpu", "hybrid", "vulkan")):
+        raise ValueError("Bergamot은 CPU 또는 하이브리드 영어→한국어에서 사용할 수 있습니다.")
     sizes = list(sizes)
     if any(size not in available_models(device) for size in sizes):
         raise ValueError("선택한 장치에서 지원하지 않는 음성 인식 모델입니다.")
     keys = ["ggml-" + size if device == "vulkan" else size for size in sizes]
     if any(size in COHERE for size in sizes):
-        keys.extend(("cohere-lib", "cohere-" + device))
+        keys.extend(("cohere-lib", "cohere-cuda" if device in CUDA_MODES else "cohere-cpu"))
     if keys:
         keys.extend(("bergamot-en-ko", "bergamot-wasm", "bergamot-node") if translator == "bergamot" else ("nllb",))
         if device == "vulkan":

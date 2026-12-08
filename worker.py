@@ -195,10 +195,10 @@ def listen(engine, selection, source, target, control):
 def failure_message(error, device):
     reason = str(error)
     detail = reason.lower()
-    if device == "cuda" and any(s in detail for s in ("out of memory", "cublas_status_alloc_failed",
+    if device in ("cuda", "hybrid") and any(s in detail for s in ("out of memory", "cublas_status_alloc_failed",
                                                        "cudnn_status_alloc_failed")):
         return "GPU 메모리가 부족합니다. 게임의 그래픽 메모리 사용량을 줄이거나 더 작은 모델 또는 CPU를 선택하세요."
-    if device == "cuda" and ("driver version is insufficient" in detail or "no kernel image" in detail):
+    if device in ("cuda", "hybrid") and ("driver version is insufficient" in detail or "no kernel image" in detail):
         return "이 CUDA 엔진을 실행할 수 없습니다. NVIDIA 드라이버를 업데이트한 뒤 다시 시도하세요. 원인 · " + reason
     return reason
 
@@ -208,7 +208,7 @@ def main():
     parser.add_argument("--devices", action="store_true")
     parser.add_argument("--gui-session", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--model", choices=SIZES, default="tiny")
-    parser.add_argument("--device", choices=["cpu", "cuda", "vulkan"], default="cpu")
+    parser.add_argument("--device", choices=["cpu", "cuda", "hybrid", "vulkan"], default="cpu")
     parser.add_argument("--benchmark", action="store_true", help="Measure full captions on bundled speech")
     parser.add_argument("--translator", choices=("nllb", "bergamot"), default="nllb")
     parser.add_argument("--threads", type=int, choices=[1, 2, 3, 4], default=2)
@@ -254,7 +254,7 @@ def run(args):
         raise ValueError("선택한 장치와 입력 언어에서 이 음성 모델을 사용할 수 없습니다.")
     from models import supports_bergamot
     if args.translator == "bergamot" and not supports_bergamot(args.device, args.source, args.target):
-        raise ValueError("경량 번역기는 CPU 영어→한국어를 선택하세요.")
+        raise ValueError("경량 번역기는 CPU 또는 하이브리드 영어→한국어를 선택하세요.")
     start = time.monotonic()
     engine = Engine(args.model, args.device, args.threads, profile=args.profile,
                     map_name=args.game_map, map_mode=args.game_mode, translator=args.translator)

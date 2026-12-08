@@ -27,7 +27,7 @@ class LightModeTests(unittest.TestCase):
             self.assertIn("248.6 MB", message)
             self.assertNotIn("nllb", plan)
         with self.assertRaises(ValueError):
-            models.requirements("vulkan", ["tiny"], "bergamot")
+            models.requirements("cuda", ["tiny"], "bergamot")
 
     def test_language_device_and_legacy_preferences(self):
         with tempfile.TemporaryDirectory() as folder, patch("app.PREFS", Path(folder)/"prefs.json"), \

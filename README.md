@@ -6,7 +6,7 @@
 
 ## 처음 설치할 때
 
-1. `LiveTranslatorLocal.exe`를 실행하고 프로그램과 모델을 저장할 폴더를 고릅니다. 설치 EXE는 32.5 KiB입니다.
+1. `LiveTranslatorLocal.exe`를 실행하고 프로그램과 모델을 저장할 폴더를 고릅니다. 설치 EXE는 약 33 KiB입니다.
 2. `설치하고 시작`을 누르면 선택한 폴더에 전용 Python과 번역 프로그램, 기본 엔진을 GitHub에서 받습니다. v0.2.0 기준 합계 약 143 MB입니다.
 3. 메인 화면에서 연산 장치를 선택합니다. NVIDIA를 고르면 `NVIDIA 구성 요소 설치` 버튼으로 CUDA 라이브러리를 설치할 수 있습니다. 이때 PyPI에서 약 1.37 GB를 추가로 받습니다. Radeon은 모델 관리 화면에서 Vulkan 런타임을 함께 받습니다.
 
@@ -18,11 +18,44 @@
 
 ## 게임 소리를 자막으로 보기
 
-![CPU 영어→한국어에서 경량 번역기를 선택한 메인 화면](docs/screenshots/setup.png)
+![NVIDIA 하이브리드와 경량 번역기를 선택한 메인 화면](docs/screenshots/setup.png)
+
+### 내 PC에 맞는 연산 방식 고르기
+
+게임에서 그래픽카드를 많이 쓴다면 CPU부터, CPU가 바쁘다면 NVIDIA GPU부터 시험하세요. 두 장치에 일을 나누려면 하이브리드를 선택하세요. 메인 화면에서 연산 장치를 바꾸면 해당 방식의 장단점이 표시됩니다.
+
+| 방식 | 음성 인식 | 번역 | 선택할 때 고려할 점 |
+|---|---|---|---|
+| CPU | CPU | CPU | 게임에 GPU를 남길 수 있지만 큰 모델은 CPU와 RAM을 많이 씁니다. |
+| NVIDIA GPU | NVIDIA | NVIDIA | CPU 부담이 작지만 게임과 VRAM을 나눠 씁니다. |
+| 하이브리드 · NVIDIA | NVIDIA | CPU | 번역용 VRAM을 아낍니다. CPU가 바쁘면 번역이 늦어질 수 있습니다. |
+| 하이브리드 · Radeon | Radeon Vulkan | CPU | Whisper를 지원합니다. 내장 그래픽은 시스템 RAM을 공유합니다. |
+
+1. 메인 화면에서 음성 모델을 고르고 `CPU · GPU · 하이브리드 비교 및 추천`을 누릅니다. NVIDIA 항목이 잠겨 있으면 메인 화면에서 NVIDIA를 선택하고 구성 요소를 설치하세요.
+2. 시험할 방식만 체크하고 `선택 방식 비교`를 누릅니다. 추가 파일이 있으면 중복을 제외한 다운로드 용량을 확인한 뒤 승인하세요. 이미 받은 NVIDIA 모델과 실행 파일은 하이브리드에서도 사용합니다.
+3. 결과에서 방식별 추천과 전체 추천을 확인합니다. `게임 GPU 여유`, `자막 속도`, `CPU 여유`, `부하 분산`을 바꾸면 다시 시험하지 않고 추천을 갱신합니다. `추천 방식 적용`을 누르면 연산 장치와 번역기가 함께 저장됩니다.
+
+![Cohere Nano를 다섯 가지 방식으로 비교하고 부하 분산을 선택한 화면](docs/screenshots/modes.png)
+
+비교는 현재 선택한 음성 모델로 영어 4.11초를 한국어로 번역합니다. 음성 길이의 절반 안에 끝난 방식 중 영어 단어 오류가 가장 적은 후보를 남깁니다. 자막 속도는 가장 빠른 후보를, 나머지 기준은 각각 CPU 전용·GPU 전용·하이브리드 배치를 우선하고 동률이면 빠른 후보를 추천합니다. 시간 목표를 충족한 후보가 없으면 실시간 처리가 가능한 가장 빠른 후보를 제시합니다. 모두 느리면 추천을 보류합니다.
+
+아래는 Ryzen 7 5800H, CPU 2스레드, RTX 3070 Laptop에서 Cohere Nano로 한 번 예열하고 세 번 측정한 중앙값입니다. 다섯 조합 모두 영어 11단어를 맞혔습니다.
+
+| 연산 방식 | 번역기 | 처리 시간 | VRAM 증가 |
+|---|---|---:|---:|
+| CPU | NLLB | 2.41초 | GPU 미사용 |
+| CPU | Bergamot | 0.79초 | GPU 미사용 |
+| NVIDIA GPU | NLLB | 0.40초 | 1,914 MiB |
+| 하이브리드 · NVIDIA | NLLB | 0.81초 | 1,136 MiB |
+| 하이브리드 · NVIDIA | Bergamot | 0.24초 | 1,136 MiB |
+
+위 처리 시간에는 발화가 끝나기를 기다리는 시간이 빠져 있습니다. 별도로 19초 게임 음성을 세 구간으로 나눠 실시간 속도로 재생했습니다. NVIDIA 하이브리드의 Nano + Bergamot에서 자막 세 개가 모두 처리됐고 대기열 누락은 없었습니다. 마지막 음성부터 번역 결과가 나오기까지 기본 말끝 대기를 포함해 중앙값 1.45초가 걸렸습니다. 화면 표시 시간은 제외했습니다.
+
+VRAM은 nvidia-smi로 첫 NVIDIA 장치의 전체 사용량을 약 200ms 간격으로 읽어 실행 전보다 얼마나 늘었는지 표시합니다. 다른 앱의 영향이 포함되며 측정할 수 없으면 빈칸 기호가 표시됩니다. 추천은 실제 게임 FPS나 CPU 점유율을 예측하지 않습니다. 한국어 입력 등 다른 방향의 번역 품질은 직접 확인하세요.
 
 ### 게임 중 CPU로 영어 음성을 한국어로 번역하기
 
-`연산 장치`를 CPU, `말하는 언어`를 영어, `자막 언어`를 한국어로 고르고 `번역기`에서 `경량 · Bergamot`을 선택하세요. `모델 관리 · PC 테스트`에서 음성 모델을 체크한 뒤 `선택 다운로드` 또는 `선택 모델 테스트`를 누릅니다. 일반·밀리터리 게임 모드와 오버레이를 모두 사용할 수 있습니다. 다른 언어나 GPU를 선택하면 다국어 NLLB가 적용됩니다.
+`연산 장치`를 CPU, `말하는 언어`를 영어, `자막 언어`를 한국어로 고르고 `번역기`에서 `경량 · Bergamot`을 선택하세요. `모델 관리 · PC 테스트`에서 음성 모델을 체크한 뒤 `선택 다운로드` 또는 `선택 모델 테스트`를 누릅니다. 일반·밀리터리 게임 모드와 오버레이를 모두 사용할 수 있습니다. 영어→한국어에서는 하이브리드도 Bergamot을 지원합니다. 다른 언어 조합이나 NVIDIA GPU 전용 모드에서는 NLLB가 적용됩니다.
 
 ![경량 모드의 음성 모델, 영한 번역 모델과 실행 환경](docs/screenshots/light-models.png)
 
@@ -42,11 +75,11 @@ Ryzen 7 5800H에서 게임 음성 19초를 세 구간으로 나눠 예열 후 �
 
 | 연산 장치 | 음성 인식 | 번역 | 실행 조건 |
 |---|---|---|---|
-| CPU | faster-whisper | CPU | SSE 4.1 이상 x64 CPU |
-| NVIDIA CUDA | faster-whisper | NVIDIA GPU | CUDA 12 호환 드라이버와 FP16 지원 GPU |
+| CPU | faster-whisper 또는 Cohere | CPU | SSE 4.1 이상 x64 CPU |
+| NVIDIA CUDA | faster-whisper 또는 Cohere | NVIDIA GPU 또는 CPU | CUDA 12 호환 드라이버와 FP16 지원 GPU |
 | Radeon Vulkan | whisper.cpp | CPU | Vulkan을 지원하는 AMD GPU 및 드라이버 |
 
-NVIDIA 모드는 엔진이 지원하면 `int8_float16`을 사용합니다. RTX 5070처럼 엔진에서 INT8을 비활성화한 GPU에서는 음성 인식과 번역을 모두 FP16으로 실행합니다. 같은 모델도 FP16에서는 그래픽 메모리를 더 사용할 수 있습니다. [CTranslate2의 RTX 50 시리즈 연산 처리](https://github.com/OpenNMT/CTranslate2/pull/1937)
+NVIDIA 모드는 엔진이 지원하면 `int8_float16`을 사용합니다. RTX 5070처럼 엔진에서 INT8을 비활성화한 GPU에서는 GPU에서 실행하는 CTranslate2 연산에 FP16을 사용합니다. 하이브리드의 CPU NLLB는 INT8을 사용합니다. 같은 모델도 FP16에서는 그래픽 메모리를 더 사용할 수 있습니다. [CTranslate2의 RTX 50 시리즈 연산 처리](https://github.com/OpenNMT/CTranslate2/pull/1937)
 
 Radeon 내장 그래픽도 사용할 수 있습니다. Ryzen 7 5800H의 Radeon 내장 GPU에서 tiny 모델로 4.11초짜리 영어 음성을 인식하고 CPU에서 한국어로 번역하는 데 예열 후 0.71초가 걸렸습니다. [whisper.cpp Vulkan 지원](https://github.com/ggml-org/whisper.cpp#vulkan-gpu-support) · [faster-whisper GPU 실행 조건](https://github.com/SYSTRAN/faster-whisper#gpu)
 
@@ -66,9 +99,9 @@ CPU와 NVIDIA에서 tiny는 이 모드의 음성 인식 후보를 3개 비교합
 
 ### Cohere로 음성 인식하기
 
-연산 장치에서 CPU 또는 NVIDIA GPU를 고른 뒤 음성 인식 모델에서 `Cohere-Nano`나 `Cohere-2B`를 선택하세요. `모델 관리 · PC 테스트`에서 비교할 모델을 체크하고 `선택 모델 테스트`를 누르면 필요한 파일과 용량을 먼저 보여 줍니다. 설치만 하려면 `선택 다운로드`를 누르세요. 처음 실행할 때는 모델을 준비하는 데 시간이 걸립니다.
+연산 장치에서 CPU, NVIDIA GPU, 하이브리드 · NVIDIA 중 하나를 고른 뒤 음성 인식 모델에서 `Cohere-Nano`나 `Cohere-2B`를 선택하세요. `모델 관리 · PC 테스트`에서 비교할 모델을 체크하고 `선택 모델 테스트`를 누르면 필요한 파일과 용량을 먼저 보여 줍니다. 설치만 하려면 `선택 다운로드`를 누르세요. 처음 실행할 때는 모델을 준비하는 데 시간이 걸립니다.
 
-[Cohere Transcribe 2.0 Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano)와 [2B](https://huggingface.co/CohereLabs/cohere-transcribe-2.0)는 Apache 2.0으로 공개된 음성 인식 모델입니다. 영어·한국어·일본어·중국어를 받아 적고 기존 NLLB가 번역합니다. CPU 영어→한국어에서는 Bergamot도 선택할 수 있습니다. 일반·밀리터리 게임 모드 모두 지원합니다. Radeon Vulkan에서는 기존 Whisper 모델을 사용하세요.
+[Cohere Transcribe 2.0 Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano)와 [2B](https://huggingface.co/CohereLabs/cohere-transcribe-2.0)는 Apache 2.0으로 공개된 음성 인식 모델입니다. 영어·한국어·일본어·중국어를 받아 적고 기존 NLLB가 번역합니다. CPU 및 하이브리드 영어→한국어에서는 Bergamot도 선택할 수 있습니다. 일반·밀리터리 게임 모드 모두 지원합니다. Radeon Vulkan에서는 기존 Whisper 모델을 사용하세요.
 
 | 추가 파일 | 다운로드 |
 |---|---:|

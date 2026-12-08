@@ -14,7 +14,8 @@ MODELS = Path(os.environ.get("LIVE_TRANSLATOR_MODELS", ROOT / "models"))
 MULTILINGUAL = ("tiny", "base", "small")
 TURBO = "large-v3-turbo"
 RADEON_EN = "base.en-q5_1"
-SIZES = ("tiny", "base", RADEON_EN, "small", TURBO)
+COHERE = ("Cohere-Nano", "Cohere-2B")
+SIZES = ("tiny", "base", RADEON_EN, "small", TURBO, *COHERE)
 TRANSLATORS = {"다국어 · NLLB": "nllb", "경량 · Bergamot": "bergamot"}
 
 
@@ -24,10 +25,10 @@ def supports_bergamot(device, source, target):
 
 def available_models(device, source="en"):
     if device == "cuda":
-        return (*MULTILINGUAL, TURBO)
+        return (*MULTILINGUAL, TURBO, *COHERE)
     if device == "vulkan" and source == "en":
         return ("tiny", "base", RADEON_EN, "small")
-    return MULTILINGUAL
+    return (*MULTILINGUAL, *COHERE) if device == "cpu" else MULTILINGUAL
 
 
 def requirements(device, sizes, translator="nllb"):
@@ -37,6 +38,8 @@ def requirements(device, sizes, translator="nllb"):
     if any(size not in available_models(device) for size in sizes):
         raise ValueError("선택한 장치에서 지원하지 않는 음성 인식 모델입니다.")
     keys = ["ggml-" + size if device == "vulkan" else size for size in sizes]
+    if any(size in COHERE for size in sizes):
+        keys.extend(("cohere-lib", "cohere-" + device))
     if keys:
         keys.extend(("bergamot-en-ko", "bergamot-wasm", "bergamot-node") if translator == "bergamot" else ("nllb",))
         if device == "vulkan":
@@ -156,6 +159,9 @@ def install(key, notify=print, *, files=None, cancelled=lambda: False):
         notify(f"{key} · {name} ({entry['bytes'] / 1e6:.1f} MB)")
         url = entry.get("url") or spec.get("url") or f"https://huggingface.co/{spec['repo']}/resolve/{spec['revision']}/{name}"
         download_file(url, target, entry, notify, cancelled)
+    if spec.get("unpacked") and not cancelled():
+        from cohere_asr import runtime
+        runtime(key)
     if key == "bergamot-node" and not cancelled():
         from bergamot import node_executable
         node_executable()

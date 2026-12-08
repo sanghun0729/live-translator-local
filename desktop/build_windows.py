@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import zipfile
+from urllib.parse import unquote
 
 ROOT = Path(__file__).resolve().parents[1]
 BASE = Path(sys.base_prefix)
@@ -76,12 +77,20 @@ def sbom(components, runtime, engine, app, exe):
                            "purl":f"pkg:pypi/{name}@{version}"})
     for key, data in json.loads((ROOT/"models.json").read_text(encoding="utf-8-sig")).items():
         url = data.get("source") or data.get("url") or f"https://huggingface.co/{data['repo']}/tree/{data['revision']}"
-        components.append({"type":"library" if key in ("vulkan-runtime","bergamot-wasm","bergamot-node") else "machine-learning-model",
+        components.append({"type":"library" if data.get("unpacked") or key in ("vulkan-runtime","bergamot-wasm","bergamot-node") else "machine-learning-model",
                            "name":key, "version":data["revision"], "scope":"optional",
                            "externalReferences":[{"type":"distribution","url":url}]})
         if "license" in data:
             components[-1]["licenses"] = [{"license":{"id":data["license"]}}]
+        if "license" in data or data.get("unpacked"):
             for name, entry in data["files"].items():
+                if name.endswith(".whl"):
+                    package, version, _ = unquote(entry["url"].rsplit("/", 1)[-1]).split("-", 2)
+                    components.append({"type":"library", "name":package.replace("_", "-"),
+                                       "version":version, "scope":"optional",
+                                       "hashes":[{"alg":"SHA-256", "content":entry["digest"]}],
+                                       "externalReferences":[{"type":"distribution", "url":entry["url"]}]})
+                    continue
                 components.append({"type":"file", "name":key + "/" + name, "scope":"optional",
                                    "hashes":[{"alg":"SHA-256", "content":entry["digest"]}],
                                    "externalReferences":[{"type":"distribution","url":entry["url"]}]})

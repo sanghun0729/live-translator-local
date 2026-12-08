@@ -9,7 +9,7 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 
 from benchmark import recommend
-from models import CATALOG, ROOT, RADEON_EN, available_models, install, installed, needed, requirements
+from models import COHERE, CATALOG, ROOT, RADEON_EN, available_models, install, installed, needed, requirements
 
 
 def volume(n):
@@ -25,6 +25,11 @@ def approval_text(plan):
     if plan.get("bergamot-node"):
         executable = CATALOG["bergamot-node"]["executable"]["bytes"]
         disk = f"\n실행 파일 압축 해제 포함 필요 공간  {volume(total + executable)}"
+    from cohere_asr import cache_dir
+    unpack = sum(CATALOG[k]["unpacked"] for k in plan if CATALOG.get(k, {}).get("unpacked")
+                 and not (cache_dir(k) / ".ready").is_file())
+    if unpack:
+        disk += f"\nCohere 실행 캐시 최대 {volume(unpack)} 추가 (Windows 사용자 폴더)"
     return "\n".join(lines) + f"\n\n예상 다운로드 합계  {volume(total)}{disk}\n다운로드를 진행할까요?"
 
 
@@ -84,17 +89,17 @@ class ModelManager:
             col = 0
             if row < 2 + len(self.sizes):
                 size = self.sizes[row-2]
-                value = tk.BooleanVar(value=size == selected or installed(key))
+                value = tk.BooleanVar(value=size == selected or (size not in COHERE and installed(key)))
                 self.checked[size] = value
                 title = f"{size} (영어 전용)" if size == RADEON_EN else size
                 box = ttk.Checkbutton(frame, text=title, variable=value)
                 self.inputs.append(box)
                 box.grid(row=row, column=col, sticky="w")
-                fmt = "GGML" if device == "vulkan" else "CTranslate2"
+                fmt = "Cohere 2.0" if size in COHERE else "GGML" if device == "vulkan" else "CTranslate2"
                 label = self.scores[size] = tk.StringVar(value="—")
                 ttk.Label(frame, textvariable=label, wraplength=240).grid(row=row, column=4, sticky="w", padx=6)
             else:
-                fmt = "공통 필수"
+                fmt = "Cohere 전용" if key.startswith("cohere-") else "공통 필수"
                 label = CATALOG[key].get("label") or ("NLLB 번역" if key == "nllb" else "Vulkan 런타임")
                 ttk.Label(frame, text=label).grid(row=row, column=0, sticky="w")
             total = sum(f["bytes"] for f in CATALOG[key]["files"].values())
@@ -248,7 +253,7 @@ class ModelManager:
             elif kind == "recommend":
                 self.choice, reason = recommend(self.results)
                 label = f"추천 모델 {self.choice} · " if self.choice else ""
-                device = next((r.get("device") for r in self.results.values()), None)
+                device = self.results.get(self.choice, {}).get("device")
                 self.events.put(("done", label + reason + (f" · {device}" if device else "")))
             elif kind == "done":
                 self.message.set(value)

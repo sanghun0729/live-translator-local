@@ -3,7 +3,7 @@ import os
 import sys
 from pathlib import Path
 
-from models import RADEON_EN, installed, model_dir, requirements
+from models import COHERE, RADEON_EN, installed, model_dir, requirements
 
 PROFILES = {"일반": "general", "밀리터리 게임": "military"}
 
@@ -71,7 +71,11 @@ class Engine:
             raise RuntimeError("CUDA에서 NVIDIA GPU를 찾을 수 없습니다. NVIDIA 드라이버를 확인하세요.")
         precision = compute_type(mt_device, ctranslate2.get_supported_compute_types(mt_device))
         self.radeon = device == "vulkan"
-        if self.radeon:
+        if model in COHERE:
+            from cohere_asr import Cohere
+            self.asr = Cohere(model, device, threads)
+            self.device_name = device.upper() + " · Cohere"
+        elif self.radeon:
             from vulkan_asr import RadeonWhisper
             self.asr = RadeonWhisper(model, threads)
             self.device_name = self.asr.device_name
@@ -91,6 +95,8 @@ class Engine:
                                         inter_threads=1, intra_threads=threads)
 
     def transcribe(self, samples, source, *, count_tokens=False, beam=1, prompt=None):
+        if self.model in COHERE:
+            return self.asr.recognize(samples, source)
         if self.radeon:
             result = self.asr.recognize(samples, source, with_tokens=count_tokens, prompt=prompt)
             return result if count_tokens else (result, 0)
@@ -109,7 +115,7 @@ class Engine:
         self.warnings = ()
         self.partial = False
         game_enko = self.profile == "military" and (source, target) == ("en", "ko")
-        if game_enko and isinstance(samples, (str, os.PathLike)):
+        if (game_enko or self.model in COHERE) and isinstance(samples, (str, os.PathLike)):
             from faster_whisper.audio import decode_audio
             samples = decode_audio(str(samples), sampling_rate=16000)
         beam = 3 if game_enko and self.model == "tiny" and not self.radeon else 1
@@ -119,7 +125,7 @@ class Engine:
         model_text = original
         if game_enko:
             import game_phrases
-            if samples is not None and game_phrases.HEARD_CUT.search(original):
+            if self.model not in COHERE and samples is not None and game_phrases.HEARD_CUT.search(original):
                 try:
                     retry, _ = self.transcribe(samples, source, beam=beam, prompt=game_phrases.ASR_CONTEXT)
                 except (RuntimeError, ValueError):

@@ -477,12 +477,16 @@ class App:
             ("base", "778 MB", "1,015 MiB", "986 MiB"),
             ("small", "1,116 MB", "1,262 MiB", "1,210 MiB"),
             ("large-v3-turbo · NVIDIA", "2,252 MB", "—", "1,976 MiB²"),
+            ("Cohere-Nano", "1,544 MB⁴", "2.84 GiB", "여유 3 GiB 권장"),
+            ("Cohere-2B", "4,927 MB⁴", "8.73 GiB", "여유 6 GiB 이상"),
             ("base.en-q5_1 · Radeon 영어", "690 MB", "—", "—"),
         ]
         for i, row in enumerate(rows):
             for j, value in enumerate(row):
                 ttk.Label(frame, text=value).grid(row=i, column=j, sticky="w", padx=6, pady=4)
         ttk.Label(frame, text="Ryzen 7 5800H · RTX 3070 Laptop 8 GiB · 4.1초 합성 음성 기준\n"
+                  "⁴ Cohere는 NLLB 포함입니다. 실행 파일은 CPU 151 MB 또는 NVIDIA 2.79 GB 별도입니다.\n"
+                  "Cohere RAM은 자식 프로세스 포함 관측값이며 VRAM은 시험 시작 시 권장 여유량입니다.\n"
                   "³ 경량 구성은 실행 환경 포함 다운로드, 게임·면접 등에서 관측한 프로세스 메모리 합계입니다.\n"
                   "² Turbo는 게임 음성 19초, Radeon 용량은 공통 런타임 36.9 MB 별도입니다.\n"
                   "RAM은 추론 프로세스 최대 작업 집합입니다.\n"

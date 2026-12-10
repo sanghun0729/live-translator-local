@@ -64,7 +64,8 @@ class DetectionTests(unittest.TestCase):
                 app.open_detection()
                 app.detection.reset()
                 app.apply_detection(app.detection.values())
-                self.assertEqual(json.loads(path.read_bytes()), {**old, "voice_threshold": .012, "voice_silence": .5})
+                self.assertEqual(json.loads(path.read_bytes()), {**old, "voice_threshold": .012, "voice_silence": .5,
+                                                                   "voice_filter": True})
                 app.open_detection()
                 self.assertEqual(app.detection.values(), LIVE_DEFAULTS)
                 app.close_detection()

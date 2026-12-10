@@ -21,15 +21,18 @@ def emit(kind, **values):
 
 
 class CaptureControl:
-    def __init__(self, settings, meter=False):
+    def __init__(self, settings, meter=False, voice_filter=True):
         self.settings = settings
         self.meter = meter
+        self.voice_filter = voice_filter
         self.level = None
 
     def receive(self, line):
         message = json.loads(line)
         if "threshold" in message:
             self.settings = live_settings(message["threshold"], message["silence"])
+        if "voice_filter" in message:
+            self.voice_filter = message["voice_filter"] is True
         if "meter" in message:
             self.meter = message["meter"] is True
             if not self.meter:
@@ -171,6 +174,10 @@ def listen(engine, selection, source, target, control):
                 return
             segmenter.reset()
         segmenter.settings = control.settings
+        wanted = speech_filter if control.voice_filter else None
+        if segmenter.voice_detector is not wanted:
+            segmenter.voice_detector = wanted
+            segmenter.reset()
         for kind, clip in segmenter.feed(data[:, 0], time.monotonic()):
             if kind == "end":
                 try:
@@ -190,7 +197,12 @@ def listen(engine, selection, source, target, control):
 
     stream, rate = open_input(selection, guarded_capture)
     try:
-        segmenter = SpeechSegmenter(rate, control.settings)
+        from capture.voice import detector
+        speech_filter = detector(rate)
+        if speech_filter is None and control.voice_filter:
+            emit("status", message="말소리 판별 모델을 열 수 없어 음량 기준으로만 감지합니다.")
+        segmenter = SpeechSegmenter(rate, control.settings,
+                                    voice_detector=speech_filter if control.voice_filter else None)
         divisor = math.gcd(rate, 16000)
         stream.start()
         emit("ready", device=engine.device_name)
@@ -248,6 +260,8 @@ def main():
     parser.add_argument("--meter-only", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--threshold", type=float, default=LIVE_DEFAULTS.threshold)
     parser.add_argument("--silence-seconds", type=float, default=LIVE_DEFAULTS.silence_seconds)
+    parser.add_argument("--voice-filter", choices=("silero", "off"), default="silero",
+                        help="Ignore loud non-speech sound (gunfire, music) before recognition")
     parser.add_argument("--file", help="Process a local test clip once")
     args = parser.parse_args()
     try:
@@ -267,7 +281,8 @@ def run(args):
         return
     if args.source == args.target:
         raise ValueError("서로 다른 입력 언어와 자막 언어를 선택하세요.")
-    control = CaptureControl(live_settings(args.threshold, args.silence_seconds), meter=args.meter_only)
+    control = CaptureControl(live_settings(args.threshold, args.silence_seconds), meter=args.meter_only,
+                             voice_filter=args.voice_filter == "silero")
     if args.gui_session:
         import msvcrt
         handle = msvcrt.get_osfhandle(sys.stdin.fileno())

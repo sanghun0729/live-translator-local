@@ -6,6 +6,7 @@ import subprocess
 import sys
 import threading
 import tempfile
+import time
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
@@ -26,6 +27,21 @@ from models import ROOT, installed, requirements
 from model_manager import ModelManager
 
 PREFS = Path(os.getenv("LOCALAPPDATA", Path.home())) / "LiveTranslatorLocal" / "settings.json"
+WORKER_LOG = PREFS.parent / "logs" / "worker.log"
+
+
+def worker_log(limit=1_000_000):
+    """번역 작업의 오류 출력(stderr)을 남긴다. 1 MB를 넘으면 worker.log.1로 한 번 돌린다."""
+    try:
+        WORKER_LOG.parent.mkdir(parents=True, exist_ok=True)
+        if WORKER_LOG.exists() and WORKER_LOG.stat().st_size > limit:
+            os.replace(WORKER_LOG, WORKER_LOG.with_suffix(".log.1"))
+        stream = WORKER_LOG.open("ab")
+        stream.write(time.strftime("\n=== %Y-%m-%d %H:%M:%S ===\n").encode())
+        stream.flush()
+        return stream
+    except OSError:
+        return subprocess.DEVNULL
 DEVICES = models.DEVICES
 LANG = {label: key for key, (label, _) in LANGUAGES.items()}
 
@@ -445,7 +461,8 @@ class App:
             return
         label = self.input.get()
         self.detection = DetectionDialog(self.root, saved_detection(self.prefs), label,
-                                         self.apply_detection, self.close_detection)
+                                         self.apply_detection, self.close_detection,
+                                         voice_filter=self.prefs.get("voice_filter", True) is not False)
         if self.process is not None:
             if self.program_state:
                 self.detection.program_status(self.program_state["message"], self.program_state["connected"])
@@ -455,8 +472,13 @@ class App:
             cmd = [sys.executable, "-u", "worker.py", "--gui-session", "--meter-only",
                    "--input", json.dumps(self.options[label])]
             try:
-                self.preview = subprocess.Popen(cmd, cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                                creationflags=subprocess.CREATE_NO_WINDOW)
+                log = worker_log()
+                try:
+                    self.preview = subprocess.Popen(cmd, cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                                    stderr=log, creationflags=subprocess.CREATE_NO_WINDOW)
+                finally:
+                    if log is not subprocess.DEVNULL:
+                        log.close()
                 self.read_worker(self.preview)
             except OSError as error:
                 self.detection.unavailable(f"입력 레벨 확인 실패 · {error}")
@@ -464,10 +486,12 @@ class App:
             self.detection.unavailable("번역 엔진을 설치하고 음성 입력을 선택하면 레벨을 볼 수 있습니다.")
 
     def apply_detection(self, settings):
-        if not self.save_prefs({"voice_threshold": settings.threshold, "voice_silence": settings.silence_seconds}):
+        voice_filter = self.detection.voice_filter.get() if self.detection else True
+        if not self.save_prefs({"voice_threshold": settings.threshold, "voice_silence": settings.silence_seconds,
+                                "voice_filter": voice_filter}):
             messagebox.showerror("설정 저장", self.status.get(), parent=self.detection)
             return
-        self.send_control(threshold=settings.threshold, silence=settings.silence_seconds)
+        self.send_control(threshold=settings.threshold, silence=settings.silence_seconds, voice_filter=voice_filter)
         self.close_detection()
         self.status.set("음성 감지 설정을 적용했습니다.")
 
@@ -575,6 +599,7 @@ class App:
         detection = saved_detection(self.prefs)
         cmd = [sys.executable, "-u", "worker.py", "--gui-session", "--model", model, "--device", DEVICES[self.device.get()],
                "--threshold", str(detection.threshold), "--silence-seconds", str(detection.silence_seconds),
+               "--voice-filter", "silero" if self.prefs.get("voice_filter", True) is not False else "off",
                "--source", LANG[source], "--target", LANG[target], "--threads", self.threads.get(),
                "--input", json.dumps(self.options[label]), "--profile", PROFILES[self.profile.get()],
                "--translator", self.translation_engine(), *self.game_args()]
@@ -582,12 +607,16 @@ class App:
                           device=self.device.get(), threads=self.threads.get(), profile=self.profile.get())
         if not self.save_prefs():
             return
+        log = worker_log()
         try:
-            proc = subprocess.Popen(cmd, cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            proc = subprocess.Popen(cmd, cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log,
                                     creationflags=subprocess.BELOW_NORMAL_PRIORITY_CLASS | subprocess.CREATE_NO_WINDOW)
         except OSError as exc:
             self.status.set(str(exc))
             return
+        finally:
+            if log is not subprocess.DEVNULL:
+                log.close()
         self.process = proc
         self.input_state = ""
         self.program_state = None
@@ -752,7 +781,8 @@ class App:
                 if self.detection:
                     self.detection.unavailable("번역 입력 연결이 종료되었습니다.")
                 if self.subtitle.get() != "번역이 중단되었습니다.":
-                    self.status.set(f"번역 작업 종료 (코드 {event['code']}). 장치와 모델 설치 상태를 확인하세요.")
+                    self.status.set(f"번역 작업 종료 (코드 {event['code']}). 장치와 모델 설치 상태를 확인하세요. "
+                                    f"오류 기록 · {WORKER_LOG}")
                 owner.stdin.close()
                 self.process = None
                 self.hide_overlay()

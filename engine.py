@@ -1,6 +1,8 @@
 """Offline speech recognition and translation on one explicitly selected device."""
 import os
+import re
 import sys
+from collections import OrderedDict
 from pathlib import Path
 
 from models import CUDA_MODES, COHERE, RADEON_EN, installed, model_dir, requirements
@@ -11,6 +13,32 @@ LANGUAGES = {
     "en": ("영어", "eng_Latn"), "ko": ("한국어", "kor_Hang"),
     "ja": ("일본어", "jpn_Jpan"), "zh": ("중국어(간체)", "zho_Hans"),
 }
+
+
+# Whisper가 무음·잡음에서 자주 지어내는 문장. 인식 결과 전체가 이것뿐일 때만 버린다.
+HALLUCINATIONS = {
+    "thanks for watching", "thank you for watching", "thank you so much for watching",
+    "please subscribe", "subscribe to my channel", "like and subscribe",
+    "시청해 주셔서 감사합니다", "시청해주셔서 감사합니다", "구독과 좋아요 부탁드립니다", "구독 좋아요 부탁드립니다",
+    "mbc 뉴스 이덕영입니다",
+    "ご視聴ありがとうございました", "チャンネル登録お願いします",
+    "请不吝点赞 订阅 转发 打赏支持明镜与点点栏目", "字幕由amara.org社区提供", "谢谢观看",
+}
+
+
+def normalized(text):
+    return re.sub(r"[\s.,!?。！？、…~\-]+", " ", text.lower()).strip()
+
+
+def hallucinated(text):
+    return normalized(text) in {normalized(h) for h in HALLUCINATIONS}
+
+
+def reliable(segment):
+    """Whisper 원 논문의 무음 판정(무음 확률 높고 신뢰도 낮음)과 반복 출력(압축률) 기준."""
+    if getattr(segment, "no_speech_prob", 0.0) > 0.6 and getattr(segment, "avg_logprob", 0.0) < -1.0:
+        return False
+    return getattr(segment, "compression_ratio", 0.0) <= 2.4
 
 
 def configure(threads):
@@ -86,6 +114,7 @@ class Engine:
             self.asr = WhisperModel(str(model_dir(model)), device=asr_device, compute_type=speech_precision,
                                     cpu_threads=threads, num_workers=1, local_files_only=True)
             self.device_name = "CUDA (FP16)" if speech_precision == "float16" else asr_device.upper()
+        self.translations = OrderedDict()
         self.bergamot = None
         if translator == "bergamot":
             from bergamot import Bergamot
@@ -101,17 +130,21 @@ class Engine:
 
     def transcribe(self, samples, source, *, count_tokens=False, beam=1, prompt=None):
         if self.model in COHERE:
-            return self.asr.recognize(samples, source)
+            original, tokens = self.asr.recognize(samples, source)
+            return ("" if hallucinated(original) else original), tokens
         if self.radeon:
             result = self.asr.recognize(samples, source, with_tokens=count_tokens, prompt=prompt)
-            return result if count_tokens else (result, 0)
+            original, tokens = result if count_tokens else (result, 0)
+            return ("" if hallucinated(original) else original), tokens
         segments, _ = self.asr.transcribe(samples, language=source, beam_size=beam, best_of=1,
                                           initial_prompt=prompt,
                                           temperature=0, condition_on_previous_text=False,
                                           without_timestamps=True, vad_filter=True,
                                           vad_parameters={"min_speech_duration_ms": 160})
-        segments = list(segments)
+        segments = [seg for seg in segments if reliable(seg)]
         original = " ".join(seg.text.strip() for seg in segments).strip()
+        if hallucinated(original):
+            original = ""
         return original, sum(len(seg.tokens) for seg in segments) if count_tokens else 0
 
     def caption(self, samples, source, target):
@@ -182,9 +215,32 @@ class Engine:
             self.warnings += output.warnings
         return original, text
 
+    CACHE_SIZE = 512
+
     def decode_batch(self, texts, source, target):
+        """같은 대사가 반복되면 번역 결과를 다시 쓴다(빔 1 디코딩이라 결과가 같다)."""
         if not texts:
             return []
+        cache = getattr(self, "translations", None)
+        if cache is None:
+            return self.translate_batch(texts, source, target)
+        keys = [(source, target, text) for text in texts]
+        missing = list(dict.fromkeys(key for key in keys if key not in cache))
+        if missing:
+            for key, value in zip(missing, self.translate_batch([k[2] for k in missing], source, target), strict=True):
+                if value is not None:
+                    cache[key] = value
+            while len(cache) > self.CACHE_SIZE:
+                cache.popitem(last=False)
+        result = []
+        for key in keys:
+            value = cache.get(key)
+            if value is not None:
+                cache.move_to_end(key)
+            result.append(value)
+        return result
+
+    def translate_batch(self, texts, source, target):
         if getattr(self, "bergamot", None) is not None:
             if (source, target) != ("en", "ko"):
                 raise ValueError("Bergamot은 영어→한국어 번역을 지원합니다.")

@@ -174,10 +174,11 @@ def listen(engine, selection, source, target, control):
                 return
             segmenter.reset()
         segmenter.settings = control.settings
-        wanted = speech_filter if control.voice_filter else None
-        if segmenter.voice_detector is not wanted:
+        wanted = speech_filter if control.voice_filter and speech_filter.model is not None and not speech_filter.failed else None
+        if not segmenter.active and segmenter.voice_detector is not wanted:
             segmenter.voice_detector = wanted
-            segmenter.reset()
+            if wanted is not None:
+                wanted.reset()
         for kind, clip in segmenter.feed(data[:, 0], time.monotonic()):
             if kind == "end":
                 try:
@@ -197,17 +198,23 @@ def listen(engine, selection, source, target, control):
 
     stream, rate = open_input(selection, guarded_capture)
     try:
-        from capture.voice import detector
-        speech_filter = detector(rate)
-        if speech_filter is None and control.voice_filter:
-            emit("status", message="말소리 판별 모델을 열 수 없어 음량 기준으로만 감지합니다.")
-        segmenter = SpeechSegmenter(rate, control.settings,
-                                    voice_detector=speech_filter if control.voice_filter else None)
+        from capture.voice import LiveFilter
+        speech_filter = LiveFilter(rate)
+        if control.voice_filter:
+            speech_filter.prepare()
+        segmenter = SpeechSegmenter(rate, control.settings)
+        warned = False
         divisor = math.gcd(rate, 16000)
         stream.start()
         emit("ready", device=engine.device_name)
         previous = None
         while True:
+            if control.voice_filter:
+                speech_filter.prepare()
+            warning = control.voice_filter and speech_filter.failed
+            if warning != warned:
+                emit("filter_warning", message="말소리 판별 실패 · 음량 기준만 사용 중입니다. 자막을 다시 시작하세요." if warning else "")
+                warned = warning
             previous = report_program(stream, previous)
             if not errors.empty():
                 raise RuntimeError(errors.get())
@@ -242,6 +249,14 @@ def failure_message(error, device):
     return reason
 
 
+def log_failure(error):
+    # Keep exception messages (which may include input text) out of the persistent log.
+    import traceback
+    if sys.stderr is not None:
+        traceback.print_tb(error.__traceback__)
+        print(type(error).__name__, file=sys.stderr)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--devices", action="store_true")
@@ -260,16 +275,18 @@ def main():
     parser.add_argument("--meter-only", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--threshold", type=float, default=LIVE_DEFAULTS.threshold)
     parser.add_argument("--silence-seconds", type=float, default=LIVE_DEFAULTS.silence_seconds)
-    parser.add_argument("--voice-filter", choices=("silero", "off"), default="silero",
+    parser.add_argument("--voice-filter", choices=("silero", "off"), default=None,
                         help="Ignore loud non-speech sound (gunfire, music) before recognition")
     parser.add_argument("--file", help="Process a local test clip once")
     args = parser.parse_args()
     try:
         run(args)
     except ImportError as error:
+        log_failure(error)
         emit("error", repair_base=True, message="번역 엔진 파일을 불러올 수 없습니다. ‘번역 엔진 설치’로 복구하세요. 원인 · " + str(error))
         raise SystemExit(1)
     except Exception as error:
+        log_failure(error)
         emit("error", message=failure_message(error, args.device))
         raise SystemExit(1)
 
@@ -281,8 +298,10 @@ def run(args):
         return
     if args.source == args.target:
         raise ValueError("서로 다른 입력 언어와 자막 언어를 선택하세요.")
+    from capture.continuous import filter_enabled
+    enabled = filter_enabled(args.profile, {}) if args.voice_filter is None else args.voice_filter == "silero"
     control = CaptureControl(live_settings(args.threshold, args.silence_seconds), meter=args.meter_only,
-                             voice_filter=args.voice_filter == "silero")
+                             voice_filter=enabled)
     if args.gui_session:
         import msvcrt
         handle = msvcrt.get_osfhandle(sys.stdin.fileno())

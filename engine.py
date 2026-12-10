@@ -30,8 +30,11 @@ def normalized(text):
     return re.sub(r"[\s.,!?。！？、…~\-]+", " ", text.lower()).strip()
 
 
+_PHRASES = frozenset(map(normalized, HALLUCINATIONS))
+
+
 def hallucinated(text):
-    return normalized(text) in {normalized(h) for h in HALLUCINATIONS}
+    return normalized(text) in _PHRASES
 
 
 def reliable(segment):
@@ -160,10 +163,12 @@ class Engine:
         original, _ = self.transcribe(samples, source, beam=beam)
         if not original:
             return None
+        retry_available = True
         model_text = original
         if game_enko:
             import game_phrases
             if self.model not in COHERE and samples is not None and game_phrases.HEARD_CUT.search(original):
+                retry_available = False
                 try:
                     retry, _ = self.transcribe(samples, source, beam=beam, prompt=game_phrases.ASR_CONTEXT)
                 except (RuntimeError, ValueError):
@@ -179,7 +184,7 @@ class Engine:
             item = self.rules.prepare(model_text, source, target, squad=True,
                                       map_name=self.map_name, mode=self.map_mode,
                                       audio_seconds=len(samples)/16000 if game_enko and samples is not None else 0,
-                                      verify_first_half=verify_first_half)
+                                      verify_first_half=verify_first_half if retry_available else None)
             if item is None:
                 return None
             if item.verified_prefix:
@@ -226,19 +231,17 @@ class Engine:
             return self.translate_batch(texts, source, target)
         keys = [(source, target, text) for text in texts]
         missing = list(dict.fromkeys(key for key in keys if key not in cache))
+        resolved = {key: cache[key] for key in keys if key in cache}
         if missing:
-            for key, value in zip(missing, self.translate_batch([k[2] for k in missing], source, target), strict=True):
-                if value is not None:
-                    cache[key] = value
-            while len(cache) > self.CACHE_SIZE:
-                cache.popitem(last=False)
-        result = []
+            values = self.translate_batch([key[2] for key in missing], source, target)
+            resolved.update(zip(missing, values, strict=True))
         for key in keys:
-            value = cache.get(key)
-            if value is not None:
+            if resolved[key] is not None:
+                cache[key] = resolved[key]
                 cache.move_to_end(key)
-            result.append(value)
-        return result
+        while len(cache) > self.CACHE_SIZE:
+            cache.popitem(last=False)
+        return [resolved[key] for key in keys]
 
     def translate_batch(self, texts, source, target):
         if getattr(self, "bergamot", None) is not None:

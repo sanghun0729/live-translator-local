@@ -1,8 +1,4 @@
-"""Silero 음성 판별로 총성·음악·폭발음처럼 큰 소리만 있는 구간을 발화에서 뺀다.
-
-SpeechSegmenter의 voice_detector로 쓴다. 음량 기준과 함께(AND) 적용하므로 소리를 더 받아들이지는 않고
-말소리가 아닌 큰 소리만 걸러 낸다. 모델은 faster-whisper에 포함된 ONNX 파일을 CPU 1스레드로 돌린다.
-"""
+"""Silero speech detection for continuous capture."""
 import numpy as np
 
 TARGET_RATE = 16000
@@ -41,7 +37,8 @@ class SileroVoice:
         if self.fresh >= WINDOW and len(self.buffer) >= WINDOW:
             self.fresh %= WINDOW
             usable = len(self.buffer) // WINDOW * WINDOW
-            output = self.model(self.buffer[-usable:])
+            # faster-whisper 1.2.1 zeros the last 64 samples of its input in place.
+            output = self.model(self.buffer[-usable:].copy())
             self.probability = float(np.asarray(output).reshape(-1)[-1])
             limit = self.release if self.speaking else self.threshold
             self.speaking = self.probability >= limit
@@ -52,5 +49,36 @@ def detector(rate):
     """Silero를 열 수 없으면 None을 돌려 음량 기준만으로 동작하게 한다."""
     try:
         return SileroVoice(rate)
-    except (ImportError, RuntimeError, OSError, ValueError):
+    except Exception:
+        # ONNX Runtime also raises native exceptions outside the standard OSError hierarchy.
+        import traceback
+        traceback.print_exc()
         return None
+
+
+class LiveFilter:
+    """Load outside the audio callback. A failed model stays disabled for this session."""
+
+    def __init__(self, rate):
+        self.rate = rate
+        self.model = None
+        self.failed = False
+
+    def prepare(self):
+        if self.model is None and not self.failed:
+            model = detector(self.rate)
+            self.failed = model is None
+            self.model = model
+
+    def reset(self):
+        if self.model is not None:
+            self.model.reset()
+
+    def is_speech(self, frame):
+        if self.failed or self.model is None:
+            return None
+        try:
+            return self.model.is_speech(frame)
+        except Exception:
+            self.failed = True
+            return None

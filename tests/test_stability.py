@@ -115,6 +115,42 @@ class TranslationCacheTests(unittest.TestCase):
         self.assertEqual([k[2] for k in e.translations], ["c", "d", "e"])
 
 
+    def test_eviction_preserves_the_entire_current_batch(self):
+        e = Engine.__new__(Engine)
+        e.CACHE_SIZE = 2
+        e.translations = engine.OrderedDict()
+        e.translate_batch = lambda texts, s, t: list(texts)
+        e.decode_batch(["a", "b"], "en", "ko")
+        self.assertEqual(e.decode_batch(list("acda"), "en", "ko"), list("acda"))
+        self.assertEqual([k[2] for k in e.translations], ["d", "a"])
+
+
+class FilterRecoveryTests(unittest.TestCase):
+    def test_model_cannot_modify_history(self):
+        def predict(samples):
+            samples[-64:] = 0
+            return [.9]
+        vad = SileroVoice(16000, model=predict)
+        self.assertTrue(vad.is_speech(np.ones(512)))
+        self.assertTrue(vad.buffer.all())
+
+    def test_failed_model_reverts_to_volume(self):
+        from capture.voice import LiveFilter
+        vad = LiveFilter(16000)
+        vad.model = MagicMock()
+        vad.model.is_speech.side_effect = RuntimeError("inference")
+        signal = np.r_[np.ones(8000)*.1, np.zeros(16000)]
+        self.assertEqual(len(clips(SpeechSegmenter(16000, LIVE_DEFAULTS, vad), signal, 16000)), 1)
+        self.assertTrue(vad.failed)
+        vad.model.is_speech.assert_called_once()
+
+    def test_independent_defaults(self):
+        from capture.continuous import filter_enabled
+        self.assertTrue(filter_enabled("general", {}))
+        self.assertFalse(filter_enabled("military", {"voice_filter": True}))
+        self.assertTrue(filter_enabled("military", {"military_voice_filter": True}))
+
+
 class WorkerLogTests(unittest.TestCase):
     def test_log_rotates(self):
         import app

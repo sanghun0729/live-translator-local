@@ -11,6 +11,7 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
+from capture.continuous import filter_enabled, filter_key
 from capture import program_input
 from appearance import LINE, FIELD, BG, PAPER, INK, MUTED, SEA, MINT, NIGHT, FONT, theme
 import setup_runtime
@@ -32,6 +33,7 @@ WORKER_LOG = PREFS.parent / "logs" / "worker.log"
 
 def worker_log(limit=1_000_000):
     """번역 작업의 오류 출력(stderr)을 남긴다. 1 MB를 넘으면 worker.log.1로 한 번 돌린다."""
+    stream = None
     try:
         WORKER_LOG.parent.mkdir(parents=True, exist_ok=True)
         if WORKER_LOG.exists() and WORKER_LOG.stat().st_size > limit:
@@ -41,7 +43,14 @@ def worker_log(limit=1_000_000):
         stream.flush()
         return stream
     except OSError:
+        if stream is not None:
+            try:
+                stream.close()
+            except OSError:
+                pass
         return subprocess.DEVNULL
+
+
 DEVICES = models.DEVICES
 LANG = {label: key for key, (label, _) in LANGUAGES.items()}
 
@@ -194,6 +203,7 @@ class App:
         ttk.Label(panel, textvariable=self.readiness, foreground=SEA, font=(FONT, 11, "bold")).pack(anchor="w")
         info = ttk.Label(panel, textvariable=self.status, foreground=MUTED, wraplength=330)
         info.pack(anchor="w", pady=(5, 14))
+        self.filter_warning = ttk.Label(panel, foreground="#F5C77B", wraplength=370)
         self.activity = ttk.Progressbar(panel, mode="indeterminate")
         panel.bind("<Configure>", lambda e: info.configure(wraplength=max(170, e.width-44)))
         actions = ttk.Frame(panel)
@@ -253,6 +263,7 @@ class App:
             action, state = "자막 시작", "번역 준비 완료"
         self.go.configure(text=action, style="Stop.TButton" if self.process else "Primary.TButton")
         if not self.process:
+            self.filter_warning.pack_forget()
             self.badge.configure(text="●  대기 중", fg=MUTED, bg=FIELD)
             self.wave.grid()
             if self.subtitle.get() != "번역이 중단되었습니다.":
@@ -462,7 +473,8 @@ class App:
         label = self.input.get()
         self.detection = DetectionDialog(self.root, saved_detection(self.prefs), label,
                                          self.apply_detection, self.close_detection,
-                                         voice_filter=self.prefs.get("voice_filter", True) is not False)
+                                         voice_filter=filter_enabled(PROFILES[self.profile.get()], self.prefs),
+                                         default_filter=filter_enabled(PROFILES[self.profile.get()], {}))
         if self.process is not None:
             if self.program_state:
                 self.detection.program_status(self.program_state["message"], self.program_state["connected"])
@@ -486,9 +498,10 @@ class App:
             self.detection.unavailable("번역 엔진을 설치하고 음성 입력을 선택하면 레벨을 볼 수 있습니다.")
 
     def apply_detection(self, settings):
-        voice_filter = self.detection.voice_filter.get() if self.detection else True
+        profile = PROFILES[self.profile.get()]
+        voice_filter = self.detection.voice_filter.get() if self.detection else filter_enabled(profile, self.prefs)
         if not self.save_prefs({"voice_threshold": settings.threshold, "voice_silence": settings.silence_seconds,
-                                "voice_filter": voice_filter}):
+                                filter_key(profile): voice_filter}):
             messagebox.showerror("설정 저장", self.status.get(), parent=self.detection)
             return
         self.send_control(threshold=settings.threshold, silence=settings.silence_seconds, voice_filter=voice_filter)
@@ -599,7 +612,7 @@ class App:
         detection = saved_detection(self.prefs)
         cmd = [sys.executable, "-u", "worker.py", "--gui-session", "--model", model, "--device", DEVICES[self.device.get()],
                "--threshold", str(detection.threshold), "--silence-seconds", str(detection.silence_seconds),
-               "--voice-filter", "silero" if self.prefs.get("voice_filter", True) is not False else "off",
+               "--voice-filter", "silero" if filter_enabled(PROFILES[self.profile.get()], self.prefs) else "off",
                "--source", LANG[source], "--target", LANG[target], "--threads", self.threads.get(),
                "--input", json.dumps(self.options[label]), "--profile", PROFILES[self.profile.get()],
                "--translator", self.translation_engine(), *self.game_args()]
@@ -617,6 +630,7 @@ class App:
         finally:
             if log is not subprocess.DEVNULL:
                 log.close()
+        self.log_available = log != subprocess.DEVNULL
         self.process = proc
         self.input_state = ""
         self.program_state = None
@@ -744,6 +758,12 @@ class App:
                     self.wave.grid()
                 elif not self.original.get():
                     self.subtitle.set("음성을 기다리는 중")
+            elif kind == "filter_warning":
+                self.filter_warning.configure(text=event["message"])
+                if event["message"]:
+                    self.filter_warning.pack(anchor="w", pady=(6, 0))
+                else:
+                    self.filter_warning.pack_forget()
             elif kind == "ready":
                 self.input_state = "음성 입력 연결됨"
                 self.readiness.set(self.input_state)
@@ -781,8 +801,8 @@ class App:
                 if self.detection:
                     self.detection.unavailable("번역 입력 연결이 종료되었습니다.")
                 if self.subtitle.get() != "번역이 중단되었습니다.":
-                    self.status.set(f"번역 작업 종료 (코드 {event['code']}). 장치와 모델 설치 상태를 확인하세요. "
-                                    f"오류 기록 · {WORKER_LOG}")
+                    detail = f"오류 기록 · {WORKER_LOG}" if self.log_available else "오류 기록을 열 수 없습니다."
+                    self.status.set(f"번역 작업 종료 (코드 {event['code']}). 장치와 모델 설치 상태를 확인하세요. {detail}")
                 owner.stdin.close()
                 self.process = None
                 self.hide_overlay()

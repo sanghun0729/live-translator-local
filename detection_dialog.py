@@ -8,7 +8,7 @@ from capture.continuous import LIVE_DEFAULTS, live_settings
 
 
 class DetectionDialog(tk.Toplevel):
-    def __init__(self, root, settings, device_name, apply, close, voice_filter=True):
+    def __init__(self, root, settings, device_name, apply, close, voice_filter=True, default_filter=True):
         super().__init__(root)
         self.title("음성 감지 설정")
         self.transient(root)
@@ -20,6 +20,7 @@ class DetectionDialog(tk.Toplevel):
         self.preview_error = False
         self.threshold = tk.DoubleVar(self)
         self.silence = tk.DoubleVar(self)
+        self.default_filter = default_filter
         self.voice_filter = tk.BooleanVar(self, value=voice_filter)
         pane = ttk.Frame(self, padding=18)
         pane.pack(fill="both", expand=True)
@@ -48,9 +49,9 @@ class DetectionDialog(tk.Toplevel):
             ttk.Scale(pane, from_=lo, to=hi, variable=var, command=self.changed).grid(
                 row=row+1, column=0, sticky="ew", pady=4)
             ttk.Label(pane, text=hint, foreground=MUTED).grid(row=row+2, column=0, sticky="w")
-        ttk.Checkbutton(pane, text="말소리만 감지 (총성·음악·폭발음 무시)", variable=self.voice_filter).grid(
+        ttk.Checkbutton(pane, text="말소리 판별 사용 · 배경 소리 줄이기", variable=self.voice_filter).grid(
             row=7, column=0, sticky="w", pady=(16, 0))
-        ttk.Label(pane, text="무전 음성이 잘 안 잡히면 끄세요. 끄면 음량 기준만 사용합니다.",
+        ttk.Label(pane, text="일반은 켜짐, 밀리터리 게임은 꺼짐이 기본입니다.\n짧은 대사가 빠지면 끄세요. 끄면 음량 기준만 사용합니다.",
                   foreground=MUTED).grid(row=8, column=0, sticky="w")
         buttons = ttk.Frame(pane)
         buttons.grid(row=9, column=0, sticky="ew", pady=(20, 0))
@@ -68,7 +69,7 @@ class DetectionDialog(tk.Toplevel):
 
     def reset(self):
         self.set_values(LIVE_DEFAULTS)
-        self.voice_filter.set(True)
+        self.voice_filter.set(self.default_filter)
 
     def values(self):
         return live_settings(round(10**(self.threshold.get()/20), 6),

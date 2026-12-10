@@ -7,6 +7,14 @@ from engine import Engine, LANGUAGES
 
 
 class ProfileTests(unittest.TestCase):
+    def test_prompt_consumes_retry_budget(self):
+        engine = self.engine("military", "cut the objective")
+        engine.rules = Mock()
+        engine.rules.prepare.return_value = None
+        engine.caption([0]*48000, "en", "ko")
+        self.assertEqual(engine.asr.recognize.call_count, 2)
+        self.assertIsNone(engine.rules.prepare.call_args.kwargs["verify_first_half"])
+
     def engine(self, profile, spoken, raw="", target="ko"):
         engine = Engine.__new__(Engine)
         engine.profile = profile

@@ -86,7 +86,7 @@ class SpeechSegmenter:
             voice = self.level >= self.settings.threshold
             if speech_detected is not None:
                 voice = voice and speech_detected
-            quiet = not voice if self.voice_detector is not None else self.level < self.settings.threshold * 0.5
+            quiet = not voice if speech_detected is not None else self.level < self.settings.threshold * 0.5
             if self.waiting_quiet:
                 self.quiet_frames = self.quiet_frames + 1 if quiet else 0
                 if self.quiet_frames * self.frame_seconds >= self.settings.silence_seconds - 1e-9:
@@ -109,7 +109,7 @@ class SpeechSegmenter:
             pause = self.quiet_frames * self.frame_seconds
             near_limit = duration >= self.settings.max_seconds * 0.8 and pause >= 0.12
             at_limit = (self.frames + 1) * self.frame_seconds > self.settings.max_seconds + 1e-9
-            if at_limit and not voice and self.voice_detector is None:
+            if at_limit and not voice and speech_detected is None:
                 # A steady sound between the start and stop levels cannot start a new utterance.
                 if self.voice_frames * self.frame_seconds >= self.settings.min_speech_seconds - 1e-9:
                     events.append(("end", self._segment("limit")))
@@ -164,3 +164,12 @@ class SpeechSegmenter:
                      self.last_voice_frame * self.frame_size + round(self.rate * self.settings.tail_seconds))
         return {"samples": self.np.concatenate(self.chunks)[:length], "released_at": self.last_voice_at,
                 "spoken_at": self.speech_started_at, "split": split}
+
+
+def filter_key(profile):
+    return "military_voice_filter" if profile == "military" else "voice_filter"
+
+
+def filter_enabled(profile, prefs):
+    value = prefs.get(filter_key(profile))
+    return value if isinstance(value, bool) else profile != "military"

@@ -6,7 +6,7 @@ import tkinter as tk
 from appearance import FONT, MINT, NIGHT
 
 # Same color key and extended styles as Squad Translator's windows/overlay.py.
-KEY = "#151a20"
+from caption_style import KEY, read_style, render
 GWL_EXSTYLE = -20
 WS_EX_TRANSPARENT = 0x20
 WS_EX_TOOLWINDOW = 0x80
@@ -45,12 +45,14 @@ def fit_to_monitor(rect):
 
 
 class CaptionOverlay(tk.Toplevel):
-    def __init__(self, root, subtitle, saved, on_place):
+    def __init__(self, root, subtitle, saved, on_place, history=(), style=None):
         super().__init__(root)
         self.withdraw()
         self.title("자막 오버레이")
         self.overrideredirect(True)
         self.attributes("-topmost", True)
+        self.history = history
+        self.style = read_style(style)
         self.subtitle = subtitle
         self.on_place = on_place
         self.drag = None
@@ -68,7 +70,8 @@ class CaptionOverlay(tk.Toplevel):
                 and all(type(n) is int and abs(n) < 100000 for n in saved)
                 and saved[2] >= 260 and saved[3] >= 72):
             rect = saved
-        self.place_rect(fit_to_monitor(rect))
+        self.base_rect = fit_to_monitor(rect)
+        self.place_rect(self.base_rect)
         self.trace = subtitle.trace_add("write", self.draw)
         self.update_idletasks()
         self.set_locked(True)
@@ -92,6 +95,8 @@ class CaptionOverlay(tk.Toplevel):
         if self.drag is not None:
             self.end()
         self.locked = locked
+        if not locked:
+            self.place_rect(self.base_rect)
         self.canvas.configure(bg=KEY if locked else NIGHT, cursor="" if locked else "fleur")
         self.attributes("-transparentcolor", KEY if locked else "")
         self.attributes("-alpha", 1.0 if locked else 0.93)
@@ -107,17 +112,29 @@ class CaptionOverlay(tk.Toplevel):
         c.delete("all")
         offset = 0
         if not self.locked:
-            c.create_rectangle(1, 1, w-2, h-2, outline=MINT)
+            c.create_rectangle(1, 1, w-2, h-2, outline=MINT, tags="edit")
             c.create_text(12, 8, anchor="nw", fill=MINT, font=(FONT, 9),
-                          text="자막 위치 편집   ·   드래그로 이동")
+                          tags="edit", text="자막 위치 편집   ·   드래그로 이동")
             for inset in (5, 10, 15):
-                c.create_line(w-inset-4, h-5, w-5, h-inset-4, fill=MINT, width=2)
+                c.create_line(w-inset-4, h-5, w-5, h-inset-4, fill=MINT, width=2, tags="edit")
             offset = 10
-        text = self.subtitle.get()
-        opts = dict(text=text, width=max(40, w-34), justify="center", font=(FONT, 16, "bold"))
-        for dx, dy in ((-1,-1), (1,-1), (-1,1), (1,1)):
-            c.create_text(w//2+dx, h//2+offset+dy, fill="#101820", **opts)
-        c.create_text(w//2, h//2+offset, fill="white", **opts)
+        entries = self.history
+        style = self.style
+        if not entries:
+            entries = [("", self.subtitle.get())]
+            style = {**style, "source": False, "target": True}
+        needed, _ = render(c, entries, style, outline=True)
+        if self.locked:
+            x, y, width, base_height = self.base_rect
+            height = max(base_height, needed)
+            rect = fit_to_monitor((x, y, width, height))
+            if self.rect() != rect:
+                self.place_rect(rect)
+        space = h - 2*offset
+        shift = (space-needed)//2 if needed <= space else (0 if style["newest_first"] else space-needed)
+        c.move("caption", 0, shift+2*offset)
+        if not self.locked:
+            c.tag_raise("edit")
 
     def at_grip(self, event):
         return event.x >= self.canvas.winfo_width()-26 and event.y >= self.canvas.winfo_height()-26
@@ -147,6 +164,7 @@ class CaptionOverlay(tk.Toplevel):
         self.update_idletasks()
         rect = fit_to_monitor(self.rect())
         self.place_rect(rect)
+        self.base_rect = rect
         self.on_place(list(rect))
 
     def destroy(self):

@@ -8,6 +8,7 @@ import threading
 import tempfile
 import time
 import tkinter as tk
+from collections import deque
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
@@ -19,6 +20,7 @@ import updates
 import models
 
 from caption_overlay import CaptionOverlay
+from caption_style import MAX_CAPTIONS, StyleDialog, read_style, render
 from capture.continuous import saved_detection
 from capture.devices import restored_input
 from detection_dialog import DetectionDialog
@@ -87,6 +89,8 @@ class App:
         except (OSError, ValueError):
             prefs = {}
         self.prefs = prefs if isinstance(prefs, dict) else {}
+        self.caption_history = deque(maxlen=MAX_CAPTIONS)
+        self.caption_style = read_style(self.prefs.get("caption_style"))
         if self.prefs.get("device") == "Radeon Vulkan (번역은 CPU)":
             self.prefs["device"] = "하이브리드 · Radeon"
         saved_folder = self.prefs.get("models_folder")
@@ -178,6 +182,7 @@ class App:
         self.overlay_button.pack(side="left", padx=(0, 6))
         self.edit_button = ttk.Button(overlay_actions, text="위치·크기 편집", command=self.edit_overlay)
         self.edit_button.pack(side="left")
+        ttk.Button(overlay_actions, text="자막 스타일", command=self.open_caption_style).pack(side="left", padx=6)
         content = tk.Frame(card, bg=NIGHT)
         content.pack(fill="both", expand=True, pady=14)
         content.columnconfigure(0, weight=1)
@@ -189,14 +194,13 @@ class App:
             color = ("#515482", "#767BCD", "#A9ADFF")[min(i, 30-i)//6]
             self.wave.create_line(x, 36-h/2, x, 36+h/2, fill=color, width=3, capstyle="round")
         self.wave.grid(row=1, column=0, pady=(0, 15))
-        caption = tk.Label(content, textvariable=self.subtitle, bg=NIGHT, fg=INK, justify="center",
-                           font=(FONT, 18, "bold"), wraplength=350)
-        caption.grid(row=2, column=0)
-        original = tk.Label(content, textvariable=self.original, bg=NIGHT, fg=MUTED,
-                            font=(FONT, 11), wraplength=350)
-        original.grid(row=3, column=0, pady=(10, 0))
-        content.bind("<Configure>", lambda e: [label.configure(wraplength=max(150, e.width-8))
-                                                for label in (caption, original)])
+        self.caption_status = tk.Label(content, textvariable=self.subtitle, bg=NIGHT, fg=INK, justify="center",
+                                       font=(FONT, 18, "bold"), wraplength=350)
+        self.caption_status.grid(row=2, column=0)
+        content.bind("<Configure>", lambda e: self.caption_status.configure(wraplength=max(150, e.width-8)))
+        self.history_view = tk.Canvas(content, bg=NIGHT, bd=0, highlightthickness=0, yscrollincrement=16)
+        self.history_view.bind("<Configure>", self.draw_history)
+        self.history_view.bind("<MouseWheel>", lambda e: self.history_view.yview_scroll(-int(e.delta/120), "units"))
         panel = tk.Frame(right, bg=PAPER, padx=20, pady=16, highlightthickness=1, highlightbackground=LINE)
         panel.grid(row=1, column=0, sticky="ew", pady=(12, 0))
         self.readiness = tk.StringVar()
@@ -537,10 +541,49 @@ class App:
         else:
             self.controls()
 
+    def open_caption_style(self):
+        return StyleDialog(self.root, self.caption_style, self.apply_caption_style)
+
+    def apply_caption_style(self, style):
+        if not self.save_prefs({"caption_style": style}):
+            messagebox.showerror("자막 스타일", self.status.get(), parent=self.root.grab_current() or self.root)
+            return False
+        self.caption_style = style
+        self.draw_history()
+        if self.overlay is not None:
+            self.overlay.style = style
+            self.overlay.draw()
+        return True
+
+    def clear_history(self):
+        self.caption_history.clear()
+        self.history_view.delete("all")
+        self.history_view.place_forget()
+        self.caption_status.grid()
+
+    def draw_history(self, event=None):
+        if not self.caption_history:
+            return
+        c = self.history_view
+        needed, _ = render(c, self.caption_history, self.caption_style)
+        height = c.winfo_height()
+        if height > needed:
+            c.move("caption", 0, (height-needed)//2)
+        c.configure(scrollregion=(0, 0, c.winfo_width(), max(height, needed)))
+        c.yview_moveto(0 if self.caption_style["newest_first"] else 1)
+
+    def display_caption(self, original, translated):
+        self.caption_status.grid_remove()
+        self.caption_history.append((original, translated))
+        self.original.set(original)
+        self.subtitle.set(translated)
+        self.history_view.place(x=0, y=0, relwidth=1, relheight=1)
+        self.draw_history()
+
     def show_overlay(self):
         if self.overlay is None:
             self.overlay = CaptionOverlay(self.root, self.subtitle, self.prefs.get("overlay_rect"),
-                                          self.save_overlay_rect)
+                                          self.save_overlay_rect, self.caption_history, self.caption_style)
             self.overlay_button.configure(text="오버레이 닫기")
 
     def save_overlay_rect(self, rect):
@@ -636,6 +679,7 @@ class App:
         self.program_state = None
         self.badge.configure(text="●  준비 중", fg=MINT)
         self.controls()
+        self.clear_history()
         self.original.set("")
         self.subtitle.set("음성을 기다리는 중")
         self.status.set("로컬 모델을 불러오는 중…")
@@ -672,6 +716,7 @@ class App:
             self.process = None
         self.controls()
         self.hide_overlay()
+        self.clear_history()
         self.original.set("")
         self.subtitle.set("자막을 시작해 주세요")
         self.status.set("중지됨 · 모델 메모리를 해제했습니다.")
@@ -753,6 +798,7 @@ class App:
                 if self.detection:
                     self.detection.program_status(event["message"], connected)
                 if not connected:
+                    self.clear_history()
                     self.original.set("")
                     self.subtitle.set("프로그램 연결을 기다리는 중")
                     self.wave.grid()
@@ -772,14 +818,13 @@ class App:
                 self.show_overlay()
             elif kind == "caption":
                 self.wave.grid_remove()
-                self.original.set(event["original"])
                 labels = []
                 if event.get("partial"):
                     labels.append("일부 인식")
                 warnings = event.get("warnings", ())
                 if warnings:
                     labels.append("번역 확인 필요")
-                self.subtitle.set(" · ".join([*labels, event["translation"]]))
+                self.display_caption(event["original"], " · ".join([*labels, event["translation"]]))
                 status = f"듣는 중 · 발화 종료 후 {event['delay']:.2f}초 · 밀려서 건너뛴 발화 {event['dropped']}개"
                 self.status.set(" / ".join(warnings) + "\n" + status if warnings else status)
             elif kind in ("status", "error"):
@@ -789,6 +834,7 @@ class App:
                     self.base_ready = False
                     self.controls()
                 if kind == "error" and owner:
+                    self.clear_history()
                     self.subtitle.set("번역이 중단되었습니다.")
             elif kind == "done":
                 self.busy = False
@@ -797,6 +843,7 @@ class App:
                     self.pending_refresh = False
                     self.refresh_devices()
             elif kind == "exit":
+                self.clear_history()
                 self.original.set("")
                 if self.detection:
                     self.detection.unavailable("번역 입력 연결이 종료되었습니다.")

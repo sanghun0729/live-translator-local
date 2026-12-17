@@ -5,6 +5,8 @@ from functools import lru_cache
 
 import squad_rules as rules
 
+_JOINED_ARTICLE = re.compile(
+    r"\b((?i:is|was) (?i:it|that|this) (?i:an?) (?:LAV|APC|BMP|IFV|ASLAV) (?i:or) )A(BTR)(?=[.?!]*$)")
 _GLOSSARY = [(re.compile(pattern, re.I), replacement) for pattern, replacement in rules.GLOSSARY]
 _OWNED_UNIT = re.compile(r"(?<![가-힣])(?P<owner>내|제|나의|우리|저희|너희|너의|당신의|네|그들의|다른)\s*부대"
                          r"(?P<particle>에게|에는|에서|까지|부터|보다|처럼|는|가|를|와|로|의|에|도|만)?(?![가-힣A-Za-z0-9])")
@@ -184,6 +186,8 @@ def prepare(text: str, source: str, target: str, *, squad: bool, map_name: str |
                 or rules.exceeds_speech_word_limit(recovered, audio_seconds / 2)):
             return None
         text = verified = recovered.strip()
+    # In vehicle-choice questions, recover the article merged into the final acronym.
+    text = _JOINED_ARTICLE.sub(r"\1a \2", text)
     for pattern, replacement in _GLOSSARY:
         text = pattern.sub(replacement, text)
     direct = rules.acknowledgement(text)

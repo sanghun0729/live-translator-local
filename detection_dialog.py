@@ -53,8 +53,18 @@ class DetectionDialog(tk.Toplevel):
             row=7, column=0, sticky="w", pady=(16, 0))
         ttk.Label(pane, text="일반은 켜짐, 밀리터리 게임은 꺼짐이 기본입니다.\n짧은 대사가 빠지면 끄세요. 끄면 음량 기준만 사용합니다.",
                   foreground=MUTED).grid(row=8, column=0, sticky="w")
+        self.early_inference = tk.BooleanVar(self)
+        self.edge_recovery = tk.BooleanVar(self)
+        ttk.Checkbutton(pane, text="말끝 대기 중 미리 인식", variable=self.early_inference).grid(
+            row=9, column=0, sticky="w", pady=(10, 0))
+        ttk.Label(pane, text="대기 시간이 0.5초 이상이면 미리 계산합니다. 말이 이어지면 다시 인식해 부하가 늘 수 있습니다.",
+                  wraplength=385, foreground=MUTED).grid(row=10, column=0, sticky="w")
+        ttk.Checkbutton(pane, text="짧은 영어 무전의 첫소리·끝소리 보완", variable=self.edge_recovery).grid(
+            row=11, column=0, sticky="w", pady=(10, 0))
+        ttk.Label(pane, text="영어 → 한국어에서 작게 이어진 소리를 최대 0.06초 더 담습니다.",
+                  wraplength=385, foreground=MUTED).grid(row=12, column=0, sticky="w")
         buttons = ttk.Frame(pane)
-        buttons.grid(row=9, column=0, sticky="ew", pady=(20, 0))
+        buttons.grid(row=13, column=0, sticky="ew", pady=(20, 0))
         ttk.Button(buttons, text="기본값으로 되돌리기", command=self.reset).pack(side="left")
         ttk.Button(buttons, text="적용", style="Primary.TButton",
                    command=lambda: apply(self.values())).pack(side="right")
@@ -63,6 +73,8 @@ class DetectionDialog(tk.Toplevel):
         self.grab_set()
 
     def set_values(self, settings):
+        self.early_inference.set(settings.early_inference)
+        self.edge_recovery.set(settings.edge_recovery)
         self.threshold.set(20*math.log10(settings.threshold))
         self.silence.set(settings.silence_seconds)
         self.changed()
@@ -73,7 +85,7 @@ class DetectionDialog(tk.Toplevel):
 
     def values(self):
         return live_settings(round(10**(self.threshold.get()/20), 6),
-                             round(self.silence.get()*20)/20)
+                             round(self.silence.get()*20)/20, self.early_inference.get(), self.edge_recovery.get())
 
     def changed(self, *_):
         self.limit_label.set(f"작은 소리 무시 기준    {self.threshold.get():.1f} dBFS")

@@ -25,12 +25,15 @@ class CaptureControl:
         self.settings = settings
         self.meter = meter
         self.voice_filter = voice_filter
+        self.dropped = 0
         self.level = None
 
     def receive(self, line):
         message = json.loads(line)
         if "threshold" in message:
-            self.settings = live_settings(message["threshold"], message["silence"])
+            self.settings = live_settings(message["threshold"], message["silence"],
+                                          message.get("early_inference", self.settings.early_inference),
+                                          message.get("edge_recovery", self.settings.edge_recovery))
         if "voice_filter" in message:
             self.voice_filter = message["voice_filter"] is True
         if "meter" in message:
@@ -159,10 +162,11 @@ def listen(engine, selection, source, target, control):
     clips = queue.Queue(maxsize=1)
     errors = queue.SimpleQueue()
     generation = 0
-    dropped = 0
+    control.dropped = 0
+    applied_settings = None
 
     def capture(data, frames, timing, status):
-        nonlocal dropped, generation
+        nonlocal generation, applied_settings
         if status == program_input.DISCONNECTED:
             generation += 1
             segmenter.reset()
@@ -173,20 +177,34 @@ def listen(engine, selection, source, target, control):
                 errors.put(str(status))
                 return
             segmenter.reset()
-        segmenter.settings = control.settings
+        settings = control.settings
+        if settings is not applied_settings:
+            applied_settings = settings
+            if settings.edge_recovery and (source, target) != ("en", "ko"):
+                settings = live_settings(settings.threshold, settings.silence_seconds, settings.early_inference)
+            if settings != segmenter.settings:
+                segmenter.draft = None
+                segmenter.settings = settings
         wanted = speech_filter if control.voice_filter and speech_filter.model is not None and not speech_filter.failed else None
         if not segmenter.active and segmenter.voice_detector is not wanted:
             segmenter.voice_detector = wanted
             if wanted is not None:
                 wanted.reset()
         for kind, clip in segmenter.feed(data[:, 0], time.monotonic()):
-            if kind == "end":
+            if kind == "draft":
+                # A draft can only occupy a free slot. Never evict a confirmed utterance.
                 try:
-                    clips.get_nowait()
-                    dropped += 1
+                    clips.put_nowait((generation, clip, True))
+                except queue.Full:
+                    pass
+            elif kind == "end":
+                try:
+                    previous_epoch, _, was_draft = clips.get_nowait()
+                    if not was_draft and previous_epoch == generation:
+                        control.dropped += 1
                 except queue.Empty:
                     pass
-                clips.put_nowait((generation, clip))
+                clips.put_nowait((generation, clip, False))
         if control.meter:
             control.level = segmenter.level
 
@@ -203,37 +221,59 @@ def listen(engine, selection, source, target, control):
         if control.voice_filter:
             speech_filter.prepare()
         segmenter = SpeechSegmenter(rate, control.settings)
-        warned = False
+        warned = ""
         divisor = math.gcd(rate, 16000)
         stream.start()
         emit("ready", device=engine.device_name)
         previous = None
+        prepared = None
         while True:
             if control.voice_filter:
                 speech_filter.prepare()
-            warning = control.voice_filter and speech_filter.failed
+            warning = ""
+            if control.voice_filter and speech_filter.failed:
+                warning = "말소리 판별 실패 · 음량 기준만 사용 중입니다. 자막을 다시 시작하세요."
+            elif control.voice_filter and time.monotonic() < segmenter.low_level_until:
+                warning = "말소리가 작습니다. 음성 감지 설정에서 ‘작은 소리 무시 기준’을 낮춰 보세요."
             if warning != warned:
-                emit("filter_warning", message="말소리 판별 실패 · 음량 기준만 사용 중입니다. 자막을 다시 시작하세요." if warning else "")
+                emit("filter_warning", message=warning, failed=bool(control.voice_filter and speech_filter.failed))
                 warned = warning
             previous = report_program(stream, previous)
             if not errors.empty():
                 raise RuntimeError(errors.get())
             try:
-                epoch, clip = clips.get(timeout=.25)
-                if epoch != generation:
+                epoch, clip, draft = clips.get(timeout=.25)
+                if epoch != generation or (draft and segmenter.draft is not clip):
                     continue
             except queue.Empty:
                 if not is_loopback(selection) and not stream.active:
                     raise RuntimeError("입력 장치가 중지되었습니다. 다시 선택하세요.")
                 continue
-            samples = clip["samples"]
-            if rate != 16000:
-                samples = resample_poly(samples, 16000 // divisor, rate // divisor)
-            caption = engine.caption(samples, source, target)
+            # Identity is preserved only if the exact same audio reached the normal end.
+            reused = prepared is not None and prepared[0] is clip
+            if reused:
+                _, caption, warnings, partial = prepared
+            else:
+                samples = clip["samples"]
+                if rate != 16000:
+                    samples = resample_poly(samples, 16000 // divisor, rate // divisor)
+                try:
+                    caption = engine.caption(samples, source, target)
+                except (RuntimeError, ValueError):
+                    # An optional attempt may fail. Retry only on a confirmed clip.
+                    if not draft:
+                        raise
+                    prepared = None
+                    continue
+                warnings, partial = engine.warnings, engine.partial
+            prepared = None
+            if draft:
+                prepared = (clip, caption, warnings, partial)
+                continue
             if caption and epoch == generation:
-                emit("caption", original=caption[0], translation=caption[1], dropped=dropped,
+                emit("caption", original=caption[0], translation=caption[1], dropped=control.dropped,
                      delay=round(time.monotonic() - clip["released_at"], 2),
-                     warnings=engine.warnings, partial=engine.partial)
+                     warnings=warnings, partial=partial, early=reused)
     finally:
         stream.close()
 
@@ -275,6 +315,8 @@ def main():
     parser.add_argument("--meter-only", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--threshold", type=float, default=LIVE_DEFAULTS.threshold)
     parser.add_argument("--silence-seconds", type=float, default=LIVE_DEFAULTS.silence_seconds)
+    parser.add_argument("--early-inference", action="store_true")
+    parser.add_argument("--edge-recovery", action="store_true")
     parser.add_argument("--voice-filter", choices=("silero", "off"), default=None,
                         help="Ignore loud non-speech sound (gunfire, music) before recognition")
     parser.add_argument("--file", help="Process a local test clip once")
@@ -300,8 +342,8 @@ def run(args):
         raise ValueError("서로 다른 입력 언어와 자막 언어를 선택하세요.")
     from capture.continuous import filter_enabled
     enabled = filter_enabled(args.profile, {}) if args.voice_filter is None else args.voice_filter == "silero"
-    control = CaptureControl(live_settings(args.threshold, args.silence_seconds), meter=args.meter_only,
-                             voice_filter=enabled)
+    settings = live_settings(args.threshold, args.silence_seconds, args.early_inference, args.edge_recovery)
+    control = CaptureControl(settings, meter=args.meter_only, voice_filter=enabled)
     if args.gui_session:
         import msvcrt
         handle = msvcrt.get_osfhandle(sys.stdin.fileno())

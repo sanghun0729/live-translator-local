@@ -49,6 +49,17 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual(engine.caption(None, "en", "ko"), ("B T R.", "BTR."))
         engine.tokenizer.encode.assert_called_once_with("BTR.", out_type=str)
 
+    def test_vehicle_question_splits_article_only_in_military_translation_input(self):
+        question = "Is that an APC or ABTR?"
+        e = self.engine("military", question, "APC 아니면 BTR인가요?")
+        self.assertEqual(e.caption(None, "en", "ko")[0], question)
+        e.tokenizer.encode.assert_called_once_with("Is that an APC or a BTR?", out_type=str)
+        for profile, text in (("general", question), ("military", question[:-1]+"-82?"),
+                              ("military", "The file is ABTR."), ("military", "Is this a car or ABTR?")):
+            e = self.engine(profile, text, "예시")
+            e.caption(None, "en", "ko")
+            e.tokenizer.encode.assert_called_once_with(text, out_type=str)
+
     def test_scoped_map_and_warning_metadata(self):
         engine = self.engine("military", "We selected airport terminal.", "ZXQAZ를 선택했어요.")
         engine.map_name, engine.map_mode = "Al Basrah", "AAS"

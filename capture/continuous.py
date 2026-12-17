@@ -14,6 +14,8 @@ class ContinuousSettings:
     tail_seconds: float = 0.12
     max_seconds: float = 20.0
     early_caption_split: bool = False
+    early_inference: bool = False
+    edge_recovery: bool = False
 
     def __post_init__(self):
         if not math.isfinite(self.threshold) or not 0.002 <= self.threshold <= 0.2:
@@ -35,14 +37,16 @@ class ContinuousSettings:
 LIVE_DEFAULTS = ContinuousSettings(silence_seconds=0.5, max_seconds=8)
 
 
-def live_settings(threshold, silence):
-    return ContinuousSettings(threshold=threshold, silence_seconds=silence, max_seconds=LIVE_DEFAULTS.max_seconds)
+def live_settings(threshold, silence, early_inference=False, edge_recovery=False):
+    return ContinuousSettings(threshold=threshold, silence_seconds=silence, max_seconds=LIVE_DEFAULTS.max_seconds,
+                              early_inference=early_inference is True, edge_recovery=edge_recovery is True)
 
 
 def saved_detection(prefs):
     try:
         return live_settings(prefs.get("voice_threshold", LIVE_DEFAULTS.threshold),
-                             prefs.get("voice_silence", LIVE_DEFAULTS.silence_seconds))
+                             prefs.get("voice_silence", LIVE_DEFAULTS.silence_seconds),
+                             prefs.get("early_inference"), prefs.get("edge_recovery"))
     except (TypeError, ValueError, OverflowError):
         return LIVE_DEFAULTS
 
@@ -61,7 +65,14 @@ class SpeechSegmenter:
 
     def reset(self, require_quiet=False):
         self.pending = self.np.empty(0, dtype=self.np.float32)
-        self.pre_roll = deque(maxlen=max(1, math.ceil(self.settings.pre_roll_seconds / self.frame_seconds)))
+        self.lead_frames = max(1, math.ceil(self.settings.pre_roll_seconds / self.frame_seconds))
+        # Reserve 40 ms of recoverable audio and 40 ms of noise reference outside the speech clock.
+        self.pre_roll = deque(maxlen=self.lead_frames + 4)
+        self.edge_prefix = None
+        self.draft = None
+        self.attempted = False
+        self.waiting_speech_frames = 0
+        self.low_level_until = 0.0
         self.chunks = []
         self.caption_boundary = None
         self.active, self.waiting_quiet = False, require_quiet
@@ -96,15 +107,24 @@ class SpeechSegmenter:
                 self.pre_roll.append(frame.copy())
                 self.high_frames = self.high_frames + 1 if voice else 0
                 if self.high_frames * self.frame_seconds < self.settings.start_seconds - 1e-9:
+                    # Silero hears sustained speech, but the volume gate is still closed.
+                    self.waiting_speech_frames = self.waiting_speech_frames + 1 if speech_detected else 0
+                    if self.waiting_speech_frames * self.frame_seconds >= .3:
+                        self.low_level_until = ended_at + 5
                     continue
+                self.low_level_until = 0.0
                 self.active = True
                 self.chunks = list(self.pre_roll)
+                self.edge_prefix = self.chunks[:-self.lead_frames]
+                self.chunks = self.chunks[-self.lead_frames:]
                 self.pre_roll.clear()
                 self.frames, self.voice_frames = len(self.chunks), self.high_frames
                 self.last_voice_frame, self.last_voice_at = self.frames, ended_at
                 self.speech_started_at = ended_at - self.high_frames * self.frame_seconds
                 events.append(("start", None))
                 continue
+            if not quiet:
+                self.draft = None
             duration = self.frames * self.frame_seconds
             pause = self.quiet_frames * self.frame_seconds
             near_limit = duration >= self.settings.max_seconds * 0.8 and pause >= 0.12
@@ -118,6 +138,8 @@ class SpeechSegmenter:
             if not quiet and (near_limit or at_limit):
                 events.append(("end", self._segment("pause" if near_limit else "limit")))
                 self.caption_boundary = None
+                self.edge_prefix = None
+                self.attempted = False
                 self.chunks = []
                 self.frames = self.voice_frames = self.quiet_frames = 0
                 self.below_start_frames = 0
@@ -143,6 +165,7 @@ class SpeechSegmenter:
                 if (self.voice_frames - previous_voices) * self.frame_seconds >= 0.60:
                     events.append(("end", {"samples": self.np.concatenate(self.chunks[:cut]),
                                           "released_at": released, "spoken_at": self.speech_started_at, "split": "pause"}))
+                    self.edge_prefix = None
                     self.chunks = self.chunks[cut:]
                     self.frames -= cut
                     self.last_voice_frame -= cut
@@ -150,19 +173,69 @@ class SpeechSegmenter:
                     self.speech_started_at = resumed
                     self.caption_boundary = None
                     events.append(("start", None))
-            if self.below_start_frames * self.frame_seconds >= self.settings.silence_seconds - 1e-9:
+            wait = self.settings.silence_seconds
+            # Work once per utterance, at most 200 ms ahead. A renewed voice invalidates
+            # the tentative result, even when the next pause also looks like an ending.
+            if (self.settings.early_inference and not self.attempted and wait >= .5 and quiet
+                    and self.caption_boundary is None and self.quiet_frames * self.frame_seconds >= max(.35, wait-.2) - 1e-9
+                    and self.voice_frames * self.frame_seconds >= self.settings.min_speech_seconds - 1e-9):
+                self.attempted = True
+                self.draft = self._segment()
+                events.append(("draft", self.draft))
+            if self.below_start_frames * self.frame_seconds >= wait - 1e-9:
                 if self.voice_frames * self.frame_seconds >= self.settings.min_speech_seconds - 1e-9:
-                    events.append(("end", self._segment()))
+                    events.append(("end", self.draft if self.draft is not None else self._segment()))
                 else:
                     events.append(("reject", "짧은 소리여서 자동 번역하지 않았습니다. 다시 말하세요."))
                 self.reset()
         self.pending = data[count * self.frame_size:].copy()
         return events
 
+    def _soft_edge(self, inner, outer, size):
+        """Consider only already captured audio, ordered from the cut outwards."""
+        np = self.np
+        width = max(1, round(.0025 * self.rate))
+        if len(inner) < width or len(outer) < size + 2 * self.frame_size:
+            return False
+
+        def rms(samples):
+            return float(np.sqrt(np.mean(samples * samples)))
+
+        # A weak but continuous sound must straddle the cut and stand out from
+        # the next 40 ms. Don't annex a loud neighbour or isolated transient.
+        level = rms(inner[:width])
+        floor = rms(outer[size:size + 2 * self.frame_size])
+        minimum = max(self.settings.threshold / 8, floor * 1.75)
+        if level < minimum:
+            return False
+        side = rms(outer[:width])
+        if not (side >= minimum and .25 * level <= side <= 4 * level):
+            return False
+        margin = np.abs(outer[:size])
+        if np.max(margin) > min(.05, 4 * self.settings.threshold):
+            return False
+        # A continuous seam can still hide a separate pulse farther out. If
+        # sound resumes after a full quiet window, keep the original cut.
+        active = np.flatnonzero(margin >= minimum / 2)
+        return (np.count_nonzero(active < width) >= width / 10
+                and not np.any(np.diff(active) > width))
+
     def _segment(self, split=None):
-        length = min(round(self.rate * self.settings.max_seconds),
-                     self.last_voice_frame * self.frame_size + round(self.rate * self.settings.tail_seconds))
-        return {"samples": self.np.concatenate(self.chunks)[:length], "released_at": self.last_voice_at,
+        limit = round(self.rate * self.settings.max_seconds)
+        end = self.last_voice_frame * self.frame_size + round(self.rate * self.settings.tail_seconds)
+        samples = self.np.concatenate(self.chunks)
+        clip = samples[:min(end, limit)]
+        # Keep the original boundary for long or split utterances.
+        if (self.settings.edge_recovery and self.edge_prefix is not None and split is None
+                and self.last_voice_frame * self.frame_seconds <= 2.4
+                and end + 3 * self.frame_size <= limit):
+            if self._soft_edge(clip[::-1], samples[end:], self.frame_size):
+                clip = samples[:end + self.frame_size]
+            if len(self.edge_prefix) == 4:
+                before = self.np.concatenate(self.edge_prefix)
+                if self._soft_edge(clip, before[::-1], 2 * self.frame_size):
+                    clip = self.np.concatenate((before[-2 * self.frame_size:], clip))
+        return {"samples": clip, "released_at": self.last_voice_at,
                 "spoken_at": self.speech_started_at, "split": split}
 
 

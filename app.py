@@ -505,10 +505,12 @@ class App:
         profile = PROFILES[self.profile.get()]
         voice_filter = self.detection.voice_filter.get() if self.detection else filter_enabled(profile, self.prefs)
         if not self.save_prefs({"voice_threshold": settings.threshold, "voice_silence": settings.silence_seconds,
-                                filter_key(profile): voice_filter}):
+                                filter_key(profile): voice_filter, "early_inference": settings.early_inference,
+                                "edge_recovery": settings.edge_recovery}):
             messagebox.showerror("설정 저장", self.status.get(), parent=self.detection)
             return
-        self.send_control(threshold=settings.threshold, silence=settings.silence_seconds, voice_filter=voice_filter)
+        self.send_control(threshold=settings.threshold, silence=settings.silence_seconds, voice_filter=voice_filter,
+                          early_inference=settings.early_inference, edge_recovery=settings.edge_recovery)
         self.close_detection()
         self.status.set("음성 감지 설정을 적용했습니다.")
 
@@ -659,6 +661,10 @@ class App:
                "--source", LANG[source], "--target", LANG[target], "--threads", self.threads.get(),
                "--input", json.dumps(self.options[label]), "--profile", PROFILES[self.profile.get()],
                "--translator", self.translation_engine(), *self.game_args()]
+        if detection.early_inference:
+            cmd.append("--early-inference")
+        if detection.edge_recovery:
+            cmd.append("--edge-recovery")
         self.prefs.update(source=source, target=target, model=model, input=label, input_ref=self.options[label],
                           device=self.device.get(), threads=self.threads.get(), profile=self.profile.get())
         if not self.save_prefs():
@@ -826,6 +832,8 @@ class App:
                     labels.append("번역 확인 필요")
                 self.display_caption(event["original"], " · ".join([*labels, event["translation"]]))
                 status = f"듣는 중 · 발화 종료 후 {event['delay']:.2f}초 · 밀려서 건너뛴 발화 {event['dropped']}개"
+                if event.get("early"):
+                    status += " · 미리 인식"
                 self.status.set(" / ".join(warnings) + "\n" + status if warnings else status)
             elif kind in ("status", "error"):
                 self.status.set(event["message"])

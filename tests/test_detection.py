@@ -58,6 +58,10 @@ class DetectionTests(unittest.TestCase):
                 app.open_detection()
                 self.assertEqual(app.detection.values(), live_settings(.04, 1.5))
                 app.detection.voice_filter.set(True)
+                app.detection.early_inference.set(True)
+                app.detection.edge_recovery.set(True)
+                self.assertTrue(app.detection.values().early_inference)
+                self.assertTrue(app.detection.values().edge_recovery)
                 app.detection.reset()
                 self.assertFalse(app.detection.voice_filter.get())
                 self.assertEqual(app.detection.values(), LIVE_DEFAULTS)
@@ -67,7 +71,16 @@ class DetectionTests(unittest.TestCase):
                 app.detection.reset()
                 app.apply_detection(app.detection.values())
                 self.assertEqual(json.loads(path.read_bytes()), {**old, "voice_threshold": .012, "voice_silence": .5,
-                                                                   "military_voice_filter": False})
+                                                                   "military_voice_filter": False,
+                                                                   "early_inference": False, "edge_recovery": False})
                 app.open_detection()
                 self.assertEqual(app.detection.values(), LIVE_DEFAULTS)
+                app.detection.early_inference.set(True)
+                app.detection.edge_recovery.set(True)
+                with patch.object(app, "send_control") as send:
+                    app.apply_detection(app.detection.values())
+                    send.assert_any_call(threshold=.012, silence=.5, voice_filter=False,
+                                         early_inference=True, edge_recovery=True)
+                app.open_detection()
+                self.assertEqual(app.detection.values(), live_settings(.012, .5, True, True))
                 app.close_detection()

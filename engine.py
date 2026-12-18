@@ -174,6 +174,18 @@ class Engine:
                 except (RuntimeError, ValueError):
                     retry = ""
                 model_text = game_phrases.confirmed_capture(original, retry)
+            elif samples is not None and not self.radeon and self.model not in COHERE:
+                # Only faster-whisper exposes a selectable beam. Share the one
+                # retry with the capture prompt and repeated-tail verification.
+                check_beam = self.rules.radio_recheck(original, self.map_name, self.map_mode)
+                if check_beam and check_beam != beam:
+                    retry_available = False
+                    try:
+                        retry, tokens = self.transcribe(samples, source, beam=check_beam, count_tokens=True)
+                    except (RuntimeError, ValueError):
+                        retry, tokens = "", 0
+                    if retry and 0 < tokens < 128:
+                        model_text = self.rules.confirmed_radio(original, retry)
         if self.profile == "military":
             def verify_first_half():
                 try:

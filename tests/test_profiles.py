@@ -7,6 +7,43 @@ from engine import Engine, LANGUAGES
 
 
 class ProfileTests(unittest.TestCase):
+    def test_confirm_radio_check_only_with_matching_addresses(self):
+        source = "Squad 3 three copies Squad 3."
+        for second, confirmed in [(("Squad 3 do you copy Squad 3.", 9), True),
+                                  (("Squad 5 do you copy Squad 5.", 9), False),
+                                  (("Squad 3 do you copy Squad 3.", 128), False),
+                                  (RuntimeError("decode"), False)]:
+            with self.subTest(second=second):
+                engine = self.engine("military", source, "원래 결과")
+                engine.model, engine.radeon = "small", False
+                engine.transcribe = Mock(side_effect=[(source, 9), second])
+                original, result = engine.caption([0]*48000, "en", "ko")
+                self.assertEqual(original, source)
+                self.assertEqual(result, "3분대, 수신 확인되나요? 3분대?" if confirmed else "원래 결과")
+                self.assertEqual([c.kwargs["beam"] for c in engine.transcribe.call_args_list], [1, 3])
+
+    def test_rrb_recheck_is_map_scoped(self):
+        for name, count in [("Manicouagan", 2), ("Narva", 1), (None, 1)]:
+            engine = self.engine("military", "Push for RB.", "이동")
+            engine.map_name, engine.map_mode = name, "RAAS"
+            engine.radeon = False
+            engine.transcribe = Mock(side_effect=[("Push for RB.", 5), ("Push for RRB.", 6)])
+            original, _ = engine.caption([0]*48000, "en", "ko")
+            self.assertEqual(original, "Push for RB.")
+            self.assertEqual(engine.transcribe.call_count, count)
+            if count == 2:
+                self.assertEqual(engine.transcribe.call_args.kwargs["beam"], 5)
+                engine.tokenizer.encode.assert_called_once_with("Push for RRB.", out_type=str)
+
+    def test_skip_redundant_or_unsupported_radio_recheck(self):
+        for profile, radeon, model in [("military", True, "small"), ("military", False, "tiny"),
+                                       ("general", False, "small")]:
+            engine = self.engine(profile, "", "일반 결과")
+            engine.radeon, engine.model = radeon, model
+            engine.transcribe = Mock(return_value=("Squad 3 three copies Squad 3.", 9))
+            engine.caption([0]*48000, "en", "ko")
+            self.assertEqual(engine.transcribe.call_count, 1)
+
     def test_prompt_consumes_retry_budget(self):
         engine = self.engine("military", "cut the objective")
         engine.rules = Mock()

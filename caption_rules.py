@@ -1,14 +1,13 @@
 """Offline caption hooks for the optional Squad game profile."""
 import re
+from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import lru_cache
 
 import squad_rules as rules
 
-_JOINED_ARTICLE = re.compile(
-    r"\b((?i:is|was) (?i:it|that|this) (?i:an?) (?:LAV|APC|BMP|IFV|ASLAV) (?i:or) )A(BTR)(?=[.?!]*$)")
 _GLOSSARY = [(re.compile(pattern, re.I), replacement) for pattern, replacement in rules.GLOSSARY]
-_OWNED_UNIT = re.compile(r"(?<![가-힣])(?P<owner>내|제|나의|우리|저희|너희|너의|당신의|네|그들의|다른)\s*부대"
+_OWNED_UNIT = re.compile(r"(?<![가-힣])(?P<owner>내|제|나의|우리|저희|너희|너의|당신의|네|그들의|다른)\s*(?P<unit>부대|스쿼드)"
                          r"(?P<particle>에게|에는|에서|까지|부터|보다|처럼|는|가|를|와|로|의|에|도|만)?(?![가-힣A-Za-z0-9])")
 
 _MAP_CUE = re.compile(r"\b(?:on|map\s*[:=]|map\s+is|playing\s+on)\s*$", re.I)
@@ -55,20 +54,14 @@ def _spellings(names):
     return {_lookup_key(name): name for name in names}
 
 
-@dataclass(frozen=True)
-class _Term:
-    token: str
-    target: str
-    consonant: bool | None
-
-
 class _ProtectedText(str):
     """String accepted by SentencePiece, carrying this utterance's restoration data."""
 
-    def __new__(cls, encoded, original, terms):
+    def __new__(cls, encoded, original, terms, selection):
         value = super().__new__(cls, encoded)
         value.original = original
         value.terms = tuple(terms)
+        value.selection = selection
         return value
 
 
@@ -91,9 +84,7 @@ def _restore_terms(text, terms):
     return rules.restore_radio_terms(text, terms)
 
 
-def _protect_terms(text, map_name, mode):
-    if "zxq" in text.casefold():
-        return text
+def _local_spans(text, map_name, mode):
     maps = tuple(rules.MAP_MODES)
     spans = [(m.start(), m.end(), "HAT") for m in _role_mentions(text)]
     mentioned = set()
@@ -119,24 +110,36 @@ def _protect_terms(text, map_name, mode):
             if not scoped and (match[0] != label or (len(label.split()) == 1 and label != "Hilltop")):
                 continue
             spans.append((match.start(), match.end(), label))
-    if not spans:
-        return text
-    parts, terms, end = [], [], 0
-    for start, stop, label in sorted(spans):
-        if start < end:
-            continue
-        # Never reuse a marker within a caption.
-        if len(terms) == 26:
-            return text
-        token = "ZXQ" + chr(ord("A") + len(terms)) + "Z"
-        terms.append(_Term(token, label, True if label == "HAT" else rules.objective_consonant(label)))
-        parts.extend((text[end:start], token))
-        end = stop
-    return _ProtectedText("".join(parts) + text[end:], text, terms)
+    for start, stop, label in spans:
+        yield start, stop, label, True if label == "HAT" else rules.objective_consonant(label)
+
+
+def _selection(map_name, mode):
+    if mode is not None and mode in rules.MAP_MODES.get(map_name, {}):
+        return map_name, mode, ()
+    return None
+
+
+@contextmanager
+def _scope(selection):
+    token = rules.GAME_SELECTION.set(selection)
+    try:
+        yield
+    finally:
+        rules.GAME_SELECTION.reset(token)
+
+
+def radio_recheck(text, map_name=None, mode=None):
+    with _scope(_selection(map_name, mode)):
+        return rules._radio_recheck_beams(text)
+
+
+def confirmed_radio(text, alternate):
+    return rules._confirmed_radio_text(text, alternate)
 
 
 def _correct_owned_unit(english, korean):
-    if korean.count("부대") != 1 or "팀" in korean or "분대" in korean:
+    if korean.count("부대") + korean.count("스쿼드") != 1 or "팀" in korean or "분대" in korean:
         return korean
     source = rules.OWNED_SQUAD.search(english)
     target = _OWNED_UNIT.search(korean)
@@ -144,7 +147,9 @@ def _correct_owned_unit(english, korean):
             or len(re.findall(r"\bsquads?\b", english, re.I)) != 1 or rules.SQUAD_COMPOUND.search(english)
             or re.search(r"\b(?:teams?|crews?|units?|battalions?|brigades?|regiments?)\b", english, re.I)):
         return korean
-    # 부대 and 분대 take the same particles.
+    if target["unit"] == "스쿼드" and (not rules.GAME_SELECTION.get() or rules.SQUAD_OTHER_CONTEXT.search(english)):
+        return korean
+    # 부대, 스쿼드 and 분대 take the same particles.
     label = target["owner"] + " 분대" + (target["particle"] or "")
     return korean[:target.start()] + label + korean[target.end():]
 
@@ -162,12 +167,47 @@ class CaptionOutput:
     warnings: tuple[str, ...] = ()
 
 
+def _local_call(text):
+    # Short, complete calls that both CPU models mistranslate even with term slots.
+    if re.fullmatch(r"I need a medic[.!]*", text, re.I):
+        return "의무병이 필요해요."
+    if match := re.fullmatch(r"(BTR|BMP|LAV|APC)(?: is)? down[.!]*", text, re.I):
+        return match[1].upper() + " 무력화."
+    if match := re.fullmatch(r"We found an enemy (HAB|FOB)[.!]*", text, re.I):
+        return "적 " + match[1].upper() + " 발견."
+    if not rules.GAME_SELECTION.get():
+        return None
+    # A false start has one number. A repeated numbered address has two.
+    body = text.rstrip(".!?")
+    lead = rules.BARE_SQUAD_PREFIX.match(body)
+    calls = body[lead.end():] if lead else body
+    parts = re.split(r",\s*", calls)
+    if len(parts) != (1 if lead else 2):
+        return None
+    numbers = []
+    for part in parts:
+        call = rules.EN_SQUAD.fullmatch(part)
+        if not call or call["number"].startswith("0"):
+            return None
+        number = rules.english_number(call["number"])
+        if not isinstance(number, int) or not 1 <= number <= 99:
+            return None
+        numbers.append(f"{number}분대")
+    return ", ".join(numbers) + text[len(body):]
+
+
 def prepare(text: str, source: str, target: str, *, squad: bool, map_name: str | None = None,
             mode: str | None = None, audio_seconds: float = 0.0, verify_first_half=None) -> CaptionInput | None:
     """Return None for a filtered cue. Keep the supplied transcript for original-text display."""
+    if squad and (source, target) == ("ko", "en"):
+        direct = rules.short_radio_call(text, "ko")
+        prepared = text if direct else rules.prepare_source(text)
+        if prepared != text:
+            prepared = _ProtectedText(prepared, text, (), None)
+        return CaptionInput(prepared, direct)
     if not squad or (source, target) != ("en", "ko"):
         return CaptionInput(text)
-    if rules.english_caption_filter(text):
+    if rules.english_caption_filter(text) or rules.caliber_only_repetition(text):
         return None
     verified = None
     if rules.repetitive_speech(text):
@@ -180,64 +220,74 @@ def prepare(text: str, source: str, target: str, *, squad: bool, map_name: str |
         if not retry:
             return None
         recovered, tokens = retry
-        expected_words = re.findall(r"[^\W_]+", prefix.casefold())
-        recovered_words = re.findall(r"[^\W_]+", recovered.casefold())
+        expected_words = rules.confirmation_tokens(prefix)
+        recovered_words = rules.confirmation_tokens(recovered)
         if (not 0 < tokens < 128 or expected_words != recovered_words
                 or rules.exceeds_speech_word_limit(recovered, audio_seconds / 2)):
             return None
         text = verified = recovered.strip()
-    # In vehicle-choice questions, recover the article merged into the final acronym.
-    text = _JOINED_ARTICLE.sub(r"\1a \2", text)
+    text = rules.separate_radio_article(text)
     for pattern, replacement in _GLOSSARY:
         text = pattern.sub(replacement, text)
-    direct = rules.acknowledgement(text)
-    mic = rules.HOT_MIC_CALL.fullmatch(text.strip().rstrip(".!").rstrip())
-    if mic and (mic["squad"] or not mic["address"]):
-        label = f"{rules.english_number(mic['address'])}분대, " if mic["squad"] else ""
-        direct = label + "마이크가 계속 켜져 있어요."
-    model_text = rules.HOT_MIC_CALL.sub(rules.expand_hot_mic, text)
-    return CaptionInput(_protect_terms(model_text, map_name, mode) if direct is None else model_text, direct,
-                        verified)
+    selection = _selection(map_name, mode)
+    with _scope(selection):
+        direct = (rules.short_radio_call(text, "en") or rules.acknowledgement(text)
+                  or rules.standalone_radio_translation(text)
+                  or rules.translate_english_50_cal_vehicle_hit(text) or _local_call(text.strip()))
+        mic = rules.HOT_MIC_CALL.fullmatch(text.strip().rstrip(".!").rstrip())
+        if mic and (mic["squad"] or not mic["address"]):
+            label = f"{rules.english_number(mic['address'])}분대, " if mic["squad"] else ""
+            direct = label + "마이크가 계속 켜져 있어요."
+        if direct is not None:
+            return CaptionInput(rules.HOT_MIC_CALL.sub(rules.expand_hot_mic, text), direct, verified)
+        encoded, terms = rules.prepare_radio_source(
+            text, local_spans=lambda rewritten: _local_spans(rewritten, map_name, mode))
+        if terms or encoded != text or selection:
+            encoded = _ProtectedText(encoded, text, terms, selection)
+        return CaptionInput(encoded, None, verified)
+
+
+_WARNING_LABELS = {
+    "기준 위치와 반대 방위로 번역됨": "상대 위치 방향 반전",
+    "도로와 다리의 개방 상태 대응 불일치": "도로·다리 개방 상태 뒤바뀜",
+    "차량 종류별 대수 대응 불일치": "차종별 대수 뒤바뀜",
+    "번역문 대신 설명문이 출력된 의심": "번역 설명 문구 혼입",
+}
 
 
 def finish(model_text: str, translated: str, source: str, target: str, *, squad: bool) -> CaptionOutput:
-    """Call only after a successful decode. Warnings preserve the translated text."""
+    """Keep the original transcript and map scope paired with this decode."""
     if not squad:
         return CaptionOutput(translated)
     if (source, target) == ("ko", "en"):
-        corrected, _ = rules.correct_numbered_squads(translated, model_text)
-        return CaptionOutput(corrected, tuple(rules.quantity_issues(model_text, corrected)))
+        model_text = getattr(model_text, "original", model_text)
+        corrected = rules.correct_reverse_radio_meaning(model_text, translated)
+        corrected = rules.polish(model_text, corrected)
+        corrected, _ = rules.correct_numbered_squads(corrected, model_text)
+        return CaptionOutput(corrected, tuple(rules.quality_issues(model_text, corrected)))
     if (source, target) != ("en", "ko"):
         return CaptionOutput(translated)
+    with _scope(getattr(model_text, "selection", None)):
+        return _finish_english(model_text, translated)
+
+
+def _finish_english(model_text, translated):
     if isinstance(model_text, _ProtectedText):
-        try:
-            translated = _restore_terms(translated, model_text.terms)
-        except ValueError:
-            return CaptionOutput("용어 복원 실패 · " + model_text.original, ("용어 복원 실패",))
+        if model_text.terms:
+            try:
+                translated = _restore_terms(translated, model_text.terms)
+            except ValueError:
+                return CaptionOutput("용어 복원 실패 · " + model_text.original, ("용어 복원 실패",))
         model_text = model_text.original
-    corrected, _ = rules.correct_korean_numbered_squads(translated, model_text)
-    # Bare lowercase hat is ambiguous. Require role context or an explicit abbreviation.
-    if _role_mentions(model_text):
-        corrected, _ = rules.correct_hat_translation(corrected, model_text)
-    corrected = rules.correct_owned_squad(model_text, corrected)
+    corrected = rules.correct_owned_squad(model_text, translated)
+    corrected = rules.correct_squad_echelon(model_text, corrected)
+    corrected = rules.correct_squad_call(model_text, corrected)
     corrected = _correct_owned_unit(model_text, corrected)
     corrected = rules.correct_unstated_dollars(model_text, corrected)
-    warnings = rules.quantity_issues(model_text, corrected, reverse=True)
-    if rules.reversed_location(model_text, corrected):
-        warnings.append("상대 위치 방향 반전")
-    if rules.swapped_access_states(model_text, corrected):
-        warnings.append("도로·다리 개방 상태 뒤바뀜")
-    negatives = rules.EN_NEGATIVE.findall(rules.EN_REPEATED_NO.sub("no", model_text))
-    if len(negatives) > rules.enko_negative_count(corrected) and not rules.spoken_negations_accounted_for(model_text, corrected):
-        warnings.append("부정/금지 표현 누락 의심")
-    if rules.EN_UNCERTAIN.search(model_text):
-        if not (rules.KO_UNCERTAIN.search(corrected) or rules.KO_MODAL_EQUIVALENT.search(corrected)
-                or re.search(r"모르|지도\s*(?:몰라|모른|모릅|모를)", corrected)):
-            warnings.append("추측/불확실성 표현 누락 의심")
-        if not rules.EN_CERTAIN.search(model_text) and rules.KO_CERTAIN.search(corrected):
-            warnings.append("추측이 단정으로 강화된 의심")
-    if rules.swapped_vehicle_counts(model_text, corrected):
-        warnings.append("차종별 대수 뒤바뀜")
-    if rules.translation_commentary(model_text, corrected):
-        warnings.append("번역 설명 문구 혼입")
+    corrected, _ = rules.correct_korean_numbered_squads(corrected, model_text)
+    roles = _role_mentions(model_text)
+    if roles:
+        corrected, _ = rules.correct_hat_translation(corrected, model_text)
+    issues = rules.english_to_korean_issues(model_text, corrected)
+    warnings = dict.fromkeys(_WARNING_LABELS.get(w, w) for w in issues if roles or w != "HAT 용어 누락")
     return CaptionOutput(corrected, tuple(warnings))

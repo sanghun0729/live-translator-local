@@ -28,6 +28,10 @@ internal static class Launcher {
     static bool Complete(string target, string hash, string[] required) {
         string marker = Path.Combine(target, ".complete");
         if (!File.Exists(marker) || File.ReadAllText(marker) != hash) return false;
+        return HasFiles(target, required);
+    }
+
+    static bool HasFiles(string target, string[] required) {
         foreach (var item in required) {
             var fields = item.Split('|');
             var file = new FileInfo(Path.Combine(target, fields[0]));
@@ -39,14 +43,57 @@ internal static class Launcher {
     static readonly string[] RuntimeFiles = { @RUNTIMEFILES@ };
     static readonly string[] AppFiles = { @APPFILES@ };
 
-    static void Download(string name, string hash, long size, string target, string[] required, Action<string> status) {
-        if (Complete(target, hash, required)) return;
+    static readonly string PreviousHash = "@PREVIOUS@";
+    static readonly string[] Reused = { @REUSED@ };
+
+    static void CopyVerified(string previous, string temp) {
+        foreach (string entry in Reused) {
+            string[] fields = entry.Split('|');
+            string from = Path.Combine(previous, fields[0]);
+            string to = Path.Combine(temp, fields[0]);
+            Directory.CreateDirectory(Path.GetDirectoryName(to));
+            File.Copy(from, to);
+            using (var sha = SHA256.Create())
+            using (var input = File.OpenRead(to)) {
+                string actual = BitConverter.ToString(sha.ComputeHash(input)).Replace("-", "");
+                if (!String.Equals(actual, fields[1], StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("기존 파일 검증 실패");
+            }
+        }
+    }
+
+    static void DownloadApp(string home, Action<string> report) {
+        string target = AppDir(home);
+        if (Complete(target, "@APP@", AppFiles)) return;
+        if (PreviousHash.Length == 64) {
+            string previous = Path.Combine(home, "app", PreviousHash.Substring(0,20));
+            try {
+                string marker = Path.Combine(previous, ".complete");
+                if (File.Exists(marker) && File.ReadAllText(marker) == PreviousHash) {
+                    report("기존 프로그램 파일 확인 중…");
+                    Download("translator-delta.zip", "@DELTA@", @DELTASIZE@L, target, AppFiles, report, previous);
+                    return;
+                }
+            } catch (Exception ex) {
+                if (!(ex is IOException || ex is UnauthorizedAccessException ||
+                      ex is InvalidDataException || ex is WebException)) throw;
+                report("변경분을 적용할 수 없어 전체 앱을 받습니다.");
+            }
+        }
+        Download("translator-app.zip", "@APP@", @APPSIZE@L, target, AppFiles, report);
+    }
+
+    static void Download(string name, string hash, long size, string target, string[] required, Action<string> status,
+                         string previous = null) {
+        string installedHash = previous == null ? hash : "@APP@";
+        if (Complete(target, installedHash, required)) return;
         Directory.CreateDirectory(Path.GetDirectoryName(target));
         string temp = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
         string archive = temp + ".zip";
         Directory.CreateDirectory(temp);
         try {
-            string label = name.StartsWith("python") ? "Python" : "번역 프로그램";
+            if (previous != null) CopyVerified(previous, temp);
+            string label = previous != null ? "변경분" : name.StartsWith("python") ? "Python" : "번역 프로그램";
             var req = (HttpWebRequest)WebRequest.Create(BaseUrl + name);
             req.UserAgent = "LiveTranslatorLocal/" + VersionText;
             req.Timeout = 30000; req.ReadWriteTimeout = 60000;
@@ -80,6 +127,7 @@ internal static class Launcher {
                     using (var output = File.Create(path)) input.CopyTo(output);
                 }
             }
+            if (!HasFiles(temp, required)) throw new InvalidDataException("패키지 구성 확인 실패");
             if (Directory.Exists(target)) {
                 // Preserve installed wheels in Lib/site-packages while repairing bundled files.
                 foreach (var file in Directory.GetFiles(temp, "*", SearchOption.AllDirectories)) {
@@ -95,9 +143,9 @@ internal static class Launcher {
                         File.Replace(file, dest, null);
                     } else File.Move(file, dest);
                 }
-                AtomicText(Path.Combine(target, ".complete"), hash);
+                AtomicText(Path.Combine(target, ".complete"), installedHash);
             } else {
-                File.WriteAllText(Path.Combine(temp, ".complete"), hash);
+                File.WriteAllText(Path.Combine(temp, ".complete"), installedHash);
                 Directory.Move(temp, target);
             }
         } finally {
@@ -134,7 +182,7 @@ internal static class Launcher {
             if (File.Exists(dest) && !Same(Source,dest) && FileVersionInfo.GetVersionInfo(dest).ProductName != "Live Translator Local")
                 throw new IOException("같은 이름의 파일이 있습니다. 다른 설치 폴더를 선택하세요.");
             Download("python-win-x64.zip", "@RUNTIME@", @RUNTIMESIZE@L, Runtime(home), RuntimeFiles, report);
-            Download("translator-app.zip", "@APP@", @APPSIZE@L, AppDir(home), AppFiles, report);
+            DownloadApp(home, report);
             if (!Same(Source,dest)) {
                 string temp = dest + "." + Guid.NewGuid().ToString("N") + ".tmp";
                 try {

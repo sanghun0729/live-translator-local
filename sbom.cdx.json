@@ -6,7 +6,7 @@
     "component": {
       "type": "application",
       "name": "Live Translator Local",
-      "version": "0.14.0"
+      "version": "0.15.0"
     }
   },
   "components": [
@@ -349,18 +349,18 @@
     {
       "type": "library",
       "name": "improvement-translator",
-      "version": "f75eb88d6672c10c04210e6a461a2174b9eea2ed",
+      "version": "60064444db9d04915754d6fcf9ca80630ca6378b",
       "externalReferences": [
         {
           "type": "vcs",
-          "url": "https://github.com/sanghun0729/improvement-translator/tree/f75eb88d6672c10c04210e6a461a2174b9eea2ed"
+          "url": "https://github.com/sanghun0729/improvement-translator/tree/60064444db9d04915754d6fcf9ca80630ca6378b"
         }
       ]
     },
     {
       "type": "file",
       "name": "python-win-x64.zip",
-      "version": "0.14.0",
+      "version": "0.15.0",
       "hashes": [
         {
           "alg": "SHA-256",
@@ -371,7 +371,7 @@
     {
       "type": "file",
       "name": "engine-win-x64.zip",
-      "version": "0.14.0",
+      "version": "0.15.0",
       "hashes": [
         {
           "alg": "SHA-256",
@@ -382,22 +382,33 @@
     {
       "type": "file",
       "name": "translator-app.zip",
-      "version": "0.14.0",
+      "version": "0.15.0",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "28a1ea5ab088b9915fa4b886c1d43f0c6f874242b8a398dd012958967052f606"
+          "content": "4ae01d171a1f65872cf076dd8988d8df8622a73ea213febedda36d0987811437"
         }
       ]
     },
     {
       "type": "file",
       "name": "LiveTranslatorLocal.exe",
-      "version": "0.14.0",
+      "version": "0.15.0",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "8cd3cfada521cce48b299709182c389c544a25e6731b32fda4437d20cb1462e4"
+          "content": "4d742fe92a39468903b4cfb770ed53c3d1f4be0f482822800339f3ed70f8653f"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "translator-delta.zip",
+      "version": "0.15.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "8cb7b53a900a4c55a3b220f3ef94c8d6021f9d1c6b22db4649b1acc263cb8dfa"
         }
       ]
     },

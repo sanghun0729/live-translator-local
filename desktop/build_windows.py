@@ -1,5 +1,6 @@
 """Build the x64 single-file desktop distribution with stock CPython and Windows csc."""
 from pathlib import Path
+import argparse
 import hashlib
 import json
 import email
@@ -49,12 +50,39 @@ def wheel_bundle(temp, dist):
     return archive, components
 
 
-def sbom(components, runtime, engine, app, exe):
+def app_delta(previous, payload, full, output):
+    """Pack changed files only. The launcher verifies copied files against the new build."""
+    if not previous:
+        return "", "", 0, []
+    if previous.resolve() in (full.resolve(), output.resolve()):
+        raise ValueError("Store the previous app outside the output paths.")
+    reused, changed = [], {}
+    with zipfile.ZipFile(previous) as old:
+        names = set(old.namelist())
+        for name, path in sorted(payload.items()):
+            if (name in names and old.getinfo(name).file_size == path.stat().st_size
+                    and old.read(name) == path.read_bytes()):
+                reused.append(name + "|" + file_hash(path))
+            else:
+                changed[name] = path
+    if not reused or not changed:
+        return "", "", 0, []
+    digest = pack(output, changed)
+    size = output.stat().st_size
+    # Account for the EXE's extra manifest and avoid marginal updates.
+    if size + 2 * sum(map(len, reused)) + 8192 >= full.stat().st_size:
+        return "", "", 0, []
+    return file_hash(previous), digest, size, reused
+
+
+def sbom(components, runtime, engine, app, exe, delta=None):
     revision = "60064444db9d04915754d6fcf9ca80630ca6378b"
     components.append({"type": "library", "name": "improvement-translator", "version": revision,
                        "externalReferences": [{"type": "vcs", "url":
                            "https://github.com/sanghun0729/improvement-translator/tree/" + revision}]})
-    for file in (runtime, engine, app, exe):
+    for file in (runtime, engine, app, exe, delta):
+        if file is None:
+            continue
         components.append({"type":"file", "name":file.name, "version":VERSION,
                            "hashes":[{"alg":"SHA-256","content":file_hash(file)}]})
     import tkinter
@@ -123,6 +151,9 @@ def runtime_files():
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--previous-app", type=Path, help="Verified previous release translator-app.zip")
+    args = parser.parse_args()
     if sys.version_info[:2] != (3, 12) or struct.calcsize("P") != 8:
         raise SystemExit("Use Windows CPython 3.12 x64.")
     payload = {}
@@ -136,6 +167,10 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         temp = Path(tmp)
         runtime = dest.parent / "python-win-x64.zip"
+        delta = dest.parent / "translator-delta.zip"
+        if args.previous_app and args.previous_app.resolve().parent == dest.parent.resolve() and args.previous_app.name.lower() in (
+                "translator-app.zip", "translator-delta.zip", "python-win-x64.zip", "engine-win-x64.zip"):
+            raise ValueError("Move the previous archive out of the build output paths.")
         app = dest.parent / "translator-app.zip"
         engine, components = wheel_bundle(temp, dest.parent)
         config = temp / "distribution.json"
@@ -144,6 +179,12 @@ def main():
         runtime_payload = runtime_files()
         rid = pack(runtime, runtime_payload)
         aid = pack(app, payload)
+        prior, did, delta_size, reused = app_delta(args.previous_app, payload, app, delta)
+        if not did:
+            delta.unlink(missing_ok=True)
+            delta = None
+        else:
+            print("App delta:", delta_size, "bytes,", len(reused), "files reused")
         source = (ROOT / "desktop/Launcher.cs").read_text(encoding="utf-8")
         # Check the bootstrap files on launch without scanning installed model weights or wheels.
         bootstrap = ("python.exe", "pythonw.exe", "python312.dll", "Lib/os.py",
@@ -152,6 +193,8 @@ def main():
         for marker, files in (("@RUNTIMEFILES@", {n: runtime_payload[n] for n in bootstrap}), ("@APPFILES@", payload)):
             entries = [json.dumps(f"{n}|{p.stat().st_size}") for n, p in sorted(files.items())]
             source = source.replace(marker, ", ".join(entries))
+        source = source.replace("@PREVIOUS@", prior).replace("@DELTA@", did)
+        source = source.replace("@DELTASIZE@", str(delta_size)).replace("@REUSED@", ", ".join(map(json.dumps, reused)))
         source = source.replace("@RUNTIME@", rid).replace("@APP@", aid).replace("@VERSION@", VERSION)
         source = source.replace("@RUNTIMESIZE@", str(runtime.stat().st_size)).replace("@APPSIZE@", str(app.stat().st_size))
         (temp / "Launcher.cs").write_text(source, encoding="utf-8-sig")
@@ -159,7 +202,7 @@ def main():
                         "/r:System.Windows.Forms.dll", "/r:System.Drawing.dll", "/r:System.IO.Compression.dll",
                         "/win32icon:" + str(ROOT / "assets/app.ico"),
                         "/out:" + str(dest), str(temp / "Launcher.cs")], check=True)
-    sbom(components, runtime, engine, app, dest)
+    sbom(components, runtime, engine, app, dest, delta)
     print(dest, dest.stat().st_size, hashlib.sha256(dest.read_bytes()).hexdigest())
 
 

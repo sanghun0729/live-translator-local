@@ -33,7 +33,7 @@ def verify(path, digest):
 
 def files(folder, key):
     return (
-        folder / "engine/Scripts/python.exe",
+        Path(sys.executable) if (folder / ".public").is_file() else folder / "engine/Scripts/python.exe",
         folder / (key + ".safetensors"),
         folder / (key + Path(MODELS[key][4]).suffix),
     )
@@ -104,8 +104,9 @@ class Engine:
                     TOKENIZERS_PARALLELISM="false",
                 )
                 python = files(self.folder, key)[0]
+                isolation = ["-S"] if (self.folder / ".public").is_file() else []
                 p = subprocess.Popen(
-                    [python, "-I", "-B", Path(__file__).resolve(), key],
+                    [python, "-I", *isolation, "-B", Path(__file__).resolve(), key],
                     env=env,
                     cwd=self.folder,
                     stdin=subprocess.PIPE,
@@ -152,6 +153,8 @@ def worker(key):
     _, lang, expected, _, _, token_hash = MODELS[key]
     verify(weight, expected)
     verify(tokenizer, token_hash)
+    if (folder / ".public").is_file():
+        sys.path.insert(0, str(folder / "lib"))
     import numpy as np
     import torch
     import pocket_tts

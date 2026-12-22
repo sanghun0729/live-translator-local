@@ -1,5 +1,6 @@
-"""Offline optional assets. No package installer, models or devices at import time."""
+"""Optional assets. No package installer, models or devices at import time."""
 
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -97,9 +98,17 @@ def fingerprint(root, group, dest=None, selected=None):
     return dict(bytes=total, sha256=tree.hexdigest(), required=sizes)
 
 
+def public(group):
+    return regular(directory(group) / ".public").is_file()
+
+
 def ready(group, verify=False):
     root = directory(group)
     try:
+        if public(group):
+            from . import downloads
+
+            return downloads.valid(group, verify)
         spec = pins()[group]
         if regular(root / ".installed").read_text("ascii") != spec["sha256"]:
             return False
@@ -108,6 +117,21 @@ def ready(group, verify=False):
         return not verify or fingerprint(root, group) == spec
     except (OSError, ValueError):
         return False
+
+
+@contextmanager
+def operation_lock():
+    """Use the same account lock as the radio window, even across app installations."""
+    import msvcrt
+
+    regular(DATA).mkdir(parents=True, exist_ok=True)
+    with regular(DATA / "window.lock").open("a+b") as lock:
+        lock.seek(0)
+        try:
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        except OSError as exc:
+            raise RuntimeError("다른 무전 창이나 설치가 실행 중입니다. 종료 후 다시 시도하세요.") from exc
+        yield
 
 
 def configured():
@@ -146,6 +170,9 @@ def remove(group):
         if path.resolve().parent != STORE.resolve() or not (path / ".installed").is_file():
             raise ValueError("설치 기록을 확인할 수 없어 기존 폴더를 보존했습니다.")
         shutil.rmtree(path)
+    cache = regular(STORE / (".download-" + group))
+    if cache.is_dir() and (cache / ".owned").is_file():
+        shutil.rmtree(cache)
 
 
 def install(group, source, progress=lambda _: None, *, selected=None):
@@ -165,26 +192,31 @@ def install(group, source, progress=lambda _: None, *, selected=None):
         raise ValueError("선택 구성의 임시 설치 공간이 부족합니다.")
     progress("파일 복사 및 SHA-256 검사 중…")
     staged = Path(tempfile.mkdtemp(dir=STORE))
-    backup = STORE / uuid.uuid4().hex
     try:
         if fingerprint(source, group, staged, selected) != spec:
             raise ValueError("지원하는 버전과 파일이 다릅니다. 원본 구성과 버전을 확인하세요.")
-        (staged / ".installed").write_text(spec["sha256"], encoding="ascii")
-        if root.exists():
-            if not (root / ".installed").is_file():
-                raise ValueError("알 수 없는 폴더를 덮어쓰지 않습니다.")
-            root.rename(backup)
-        try:
-            staged.rename(root)
-        except OSError:
-            if backup.exists():
-                backup.rename(root)
-            raise
-        if backup.exists():
-            shutil.rmtree(backup)
+        publish(root, staged, spec["sha256"])
     finally:
         if staged.exists():
             shutil.rmtree(staged)
+
+
+def publish(root, staged, signature):
+    regular(root)
+    backup = STORE / uuid.uuid4().hex
+    (staged / ".installed").write_text(signature, encoding="ascii")
+    if root.exists():
+        if not (root / ".installed").is_file():
+            raise ValueError("알 수 없는 폴더를 덮어쓰지 않습니다.")
+        root.rename(backup)
+    try:
+        staged.rename(root)
+    except OSError:
+        if backup.exists():
+            backup.rename(root)
+        raise
+    if backup.exists():
+        shutil.rmtree(backup)
 
 
 def install_whisper(source, progress):

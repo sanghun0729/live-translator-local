@@ -63,7 +63,8 @@ class Models:
         self._handles = []
         configure(2)
         self.full = parts.ready("core")
-        if self.full:
+        self.public = self.full and parts.public("core")
+        if self.full and not self.public:
             location = str(BUNDLE / "app")
             if location not in sys.path:
                 sys.path.insert(0, location)
@@ -93,9 +94,19 @@ class Models:
 
     def translation(self):
         if self.mt is None:
-            from server.hymt_translation import HyMtTextTranslator
 
             def load(gpu):
+                if self.public:
+                    from .public_engine import Translator
+
+                    return Translator(
+                        BUNDLE / "models" / parts.GGUF,
+                        (ACCEL if gpu else BUNDLE / "llama") / "llama-server.exe",
+                        free_port(),
+                        gpu,
+                    )
+                from server.hymt_translation import HyMtTextTranslator
+
                 return HyMtTextTranslator(
                     BUNDLE / "models/Hy-MT3-1.8B-Q8_0.gguf",
                     device="CUDA" if gpu else "CPU",
@@ -118,12 +129,16 @@ class Models:
         if not models.installed(models.TURBO):
             raise ValueError("무전 관리에서 공용 Whisper large-v3-turbo를 설치하세요.")
         if self.asr is None:
-            from server.faster_engine import FasterWhisperEngine
-            from server.vad import SileroVAD
-
             mt = self.translation()
 
             def load(device):
+                if self.public:
+                    from .public_engine import Recognizer
+
+                    return Recognizer(models.model_dir(models.TURBO), device)
+                from server.faster_engine import FasterWhisperEngine
+                from server.vad import SileroVAD
+
                 return FasterWhisperEngine(
                     models.model_dir(models.TURBO),
                     device,
@@ -158,6 +173,24 @@ class Models:
             if not text:
                 raise ValueError("번역이 완결되지 않았습니다.")
             return source, text, ["기본 번역 · 무전 표현을 확인한 뒤 수동 재생하세요."]
+        if self.public:
+            uncertain = False
+            if not isinstance(source, str):
+                asr = self.recognizer()
+                try:
+                    source, uncertain = asr.hear(source)
+                except (RuntimeError, OSError):
+                    if not asr.device.startswith("cuda/"):
+                        raise
+                    from .public_engine import Recognizer
+
+                    self.fallback = "GPU 인식 오류 · CPU로 전환했습니다."
+                    self.asr = Recognizer(models.model_dir(models.TURBO), "cpu")
+                    source, uncertain = self.asr.hear(source)
+            heard, text, warnings = self.translation().translate(source)
+            if uncertain:
+                warnings.append("인식문 확인 필요")
+            return heard, text, warnings
         from server import speaking
 
         with speaking.request():

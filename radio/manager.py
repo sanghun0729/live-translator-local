@@ -6,12 +6,13 @@ import queue
 import subprocess
 import sys
 import threading
+import webbrowser
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from appearance import FONT, MUTED
 import models
-from . import components as c
+from . import components as c, downloads
 
 
 def mb(size):
@@ -28,6 +29,7 @@ class Manager:
         self.process = self.win = None
         self.watch = None
         self.working = False
+        self.cancel = threading.Event()
         self.events = queue.SimpleQueue()
 
     def running(self):
@@ -67,7 +69,7 @@ class Manager:
         for row, (key, text) in enumerate(
             (
                 ("basic", "기본 번역 · tiny + NLLB"),
-                ("core", "무전 번역 · Hy-MT3 Q8 + 무전 규칙"),
+                ("core", "무전 번역 · Hy-MT3 1.8B Q8"),
                 ("turbo", "무전 인식 · Whisper large-v3-turbo"),
                 ("cuda", "Hy-MT3 번역 가속 · NVIDIA"),
                 ("pocket", "내 목소리 · Pocket 18.2M"),
@@ -83,16 +85,27 @@ class Manager:
                 action("설치 · 복구", lambda k=key: self.download(k), row, 1)
                 ttk.Label(pane, text="공용 모델", foreground=MUTED).grid(row=row, column=2)
             else:
-                action("로컬 등록 · 복구", lambda k=key: self.import_group(k), row, 1)
+                if key == "pocket":
+                    box = ttk.Frame(pane)
+                    box.grid(row=row, column=1, sticky="ew", padx=3)
+                    for title, command in (
+                        ("승인 페이지 ↗", lambda: webbrowser.open(downloads.APPROVAL)),
+                        ("파일 선택 · 복구", lambda: self.fetch("pocket")),
+                    ):
+                        button = ttk.Button(box, text=title, command=command)
+                        button.pack(fill="x", pady=1)
+                        self.buttons.append(button)
+                else:
+                    action("다운로드 · 복구", lambda k=key: self.fetch(k), row, 1)
                 action("제거", lambda k=key: self.remove(k), row, 2)
         ttk.Separator(pane).grid(row=7, column=0, columnspan=3, sticky="ew", pady=8)
         ttk.Label(
             pane,
             text=(
-                "기본 번역은 결과를 확인한 뒤 직접 재생합니다. 무전 번역을 등록하면 우선 사용합니다.\n"
-                "무전 번역은 JustTranslator 1.0 폴더에서 가져옵니다. 마이크 사용 시 무전 인식도 설치하세요.\n"
-                "Windows 영어 음성은 기본 지원합니다. 내 목소리에는 승인받은 Pocket 파일이 필요합니다.\n"
-                "실시간 자막과 동시에 쓰면 메모리와 게임 부하가 늘 수 있습니다."
+                "직접 입력은 무전 번역만, 마이크는 무전 인식도 설치하세요. 기본 번역은 별도 대안입니다.\n"
+                "NVIDIA 번역 가속은 무전 번역과 메인 창의 NVIDIA 구성이 필요합니다.\n"
+                "내 목소리는 승인 페이지에서 model.safetensors와 tokenizer.model을 받은 뒤 선택하세요.\n"
+                "기본 번역의 NLLB는 비상업용입니다. 실시간 자막과 동시에 쓰면 메모리 사용량이 늘어납니다."
             ),
             foreground=MUTED,
             wraplength=570,
@@ -103,7 +116,18 @@ class Manager:
             row=9, column=0, columnspan=3, sticky="w", pady=8
         )
         action("무전 기능 제거", self.uninstall, 10, 1)
-        action("닫기", self.hide, 10, 2)
+        legacy = ttk.Menubutton(pane, text="기존 폴더 가져오기 ▾")
+        menu = tk.Menu(legacy, tearoff=False)
+        for key, title in (
+            ("core", "기존 무전 번역"),
+            ("cuda", "기존 NVIDIA 가속팩"),
+            ("pocket", "기존 Pocket 실행 환경"),
+        ):
+            menu.add_command(label=title, command=lambda k=key: self.import_group(k))
+        legacy.configure(menu=menu)
+        legacy.grid(row=10, column=0, sticky="w")
+        self.buttons.append(legacy)
+        self.done = action("닫기", self.hide, 10, 2)
         self.refresh()
 
     def refresh(self):
@@ -116,8 +140,14 @@ class Manager:
                 size = need(self.shared[key])
                 hint = "설치됨 · 공유" if not size else "다운로드 " + mb(size)
             else:
-                hint = "설치됨" if c.ready(key) else "복구 필요" if c.directory(key).exists() else "미설치"
-                hint += " · 로컬 " + mb(c.pins()[key]["bytes"])
+                ready = c.ready(key)
+                hint = "설치됨" if ready else "복구 필요" if c.directory(key).exists() else "미설치"
+                if ready:
+                    hint += " · 공식 배포처" if c.public(key) else " · 로컬 등록"
+                else:
+                    hint += " · 최대 " + mb(downloads.sizes(key)[0])
+                    if key == "pocket":
+                        hint += " + 승인 파일 112 MB"
             label.configure(text=hint)
         self.state.set(
             ("사용 중" if running else "사용 가능" if active else "꺼짐")
@@ -134,9 +164,17 @@ class Manager:
             if b is self.launch and not active:
                 allowed = False
             b.configure(state="normal" if allowed else "disabled")
+        if not self.working or self.cancellable:
+            self.done.configure(text="설치 취소" if self.working else "닫기", state="normal")
 
     def hide(self):
-        if self.win and not self.working:
+        if self.working:
+            if not self.cancellable:
+                return
+            self.cancel.set()
+            self.notice.set("현재 작업이 끝나면 설치를 취소합니다.")
+            return
+        if self.win:
             self.win.grab_release()
             self.win.destroy()
             self.win = None
@@ -210,17 +248,22 @@ class Manager:
         self.hide()
         return True
 
-    def run(self, fn):
+    def run(self, fn, *, cancellable=False):
         if self.working or self.running() or self.app.busy:
             return
+        self.cancellable = cancellable
+        self.cancel.clear()
         self.working = True
         self.refresh()
         self.notice.set("구성 확인 중…")
 
         def task():
             try:
-                fn(lambda text: self.events.put((False, text)))
+                with c.operation_lock():
+                    fn(lambda text: self.events.put((False, text)))
                 result = "완료했습니다. 사용 설정 후 무전 창을 열어 주세요."
+            except InterruptedError as e:
+                result = str(e)
             except (OSError, ValueError, RuntimeError) as e:
                 result = "설치 상태를 확인하세요. " + str(e)[:140]
             except Exception:
@@ -245,15 +288,65 @@ class Manager:
         keys = self.shared[key]
         if messagebox.askyesno(
             "공용 모델",
-            f"필요한 용량은 {mb(need(keys))}입니다. 기존 파일은 검사 후 손상된 경우에만 다시 받습니다. 계속할까요?",
+            ("NLLB · CC BY-NC 4.0 비상업용입니다.\n" if key == "basic" else "")
+            + f"필요한 용량은 {mb(need(keys))}입니다. 기존 파일은 검사 후 손상된 경우에만 다시 받습니다. 계속할까요?",
             parent=self.win,
+            default="no",
         ):
 
             def install(progress):
                 for k in keys:
-                    models.install(k, progress)
+                    models.install(k, progress, cancelled=self.cancel.is_set)
 
-            self.run(install)
+            self.run(install, cancellable=True)
+
+    def fetch(self, key):
+        if not self.app.base_ready:
+            self.notice.set("메인 창에서 번역 엔진을 먼저 설치하세요.")
+            return
+        selected = None
+        if key == "pocket":
+            if (
+                not c.ready("pocket")
+                or not c.public("pocket")
+                or not messagebox.askyesno(
+                    "Pocket 복구",
+                    "기존 승인 파일을 다시 사용할까요? 새 파일을 고르려면 아니요를 누르세요.",
+                    parent=self.win,
+                )
+            ):
+                selected = {}
+                for name, label in (
+                    ("p18.safetensors", "model.safetensors"),
+                    ("p18.model", "tokenizer.model"),
+                ):
+                    path = filedialog.askopenfilename(
+                        parent=self.win,
+                        title="승인 파일 · " + label,
+                        filetypes=[(label, "*" + Path(name).suffix)],
+                    )
+                    if not path:
+                        return
+                    selected[name] = path
+        network, space = downloads.sizes(key)
+        details = {
+            "core": "Hugging Face · Tencent Hy-MT3 1.8B Q8_0 (Apache 2.0)\nGitHub · llama.cpp CPU (MIT)\n공개용 무전 용어와 숫자·부정 검사를 사용합니다.",
+            "cuda": "GitHub · llama.cpp CUDA 12.4 (MIT)\n메인 창의 NVIDIA 라이브러리와 호환 드라이버가 필요합니다. NVIDIA 사용 조건이 적용됩니다.",
+            "pocket": "PyPI · Pocket TTS와 종속 패키지 / PyTorch CPU\nKyutai Pocket TTS (CC BY 4.0 및 접근 조건)\n승인받은 파일로 본인 음성만 사용해 주세요.",
+        }[key]
+        if c.directory(key).exists():
+            details += "\n기존 등록 구성이 교체됩니다. 원본 폴더는 유지됩니다."
+        if messagebox.askyesno(
+            "선택 구성 다운로드",
+            details
+            + f"\n\n최대 다운로드 {mb(network)}\n임시 공간 포함 약 {mb(space)}\n\n조건을 확인하고 설치하시겠습니까?",
+            parent=self.win,
+            default="no",
+        ):
+            self.run(
+                lambda progress: downloads.install(key, progress, self.cancel.is_set, selected),
+                cancellable=True,
+            )
 
     def import_group(self, key):
         tip = {

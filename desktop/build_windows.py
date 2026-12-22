@@ -103,6 +103,16 @@ def sbom(components, runtime, engine, app, exe, delta=None):
         name, version = line.split("==")
         components.append({"type":"library","scope":"optional","name":name,"version":version,
                            "purl":f"pkg:pypi/{name}@{version}"})
+    # Pocket weights are obtained by the user after accepting the publisher's terms.
+    components.append({"type": "machine-learning-model", "name": "Pocket TTS english_18m_2026-10",
+                       "version": "db04f0e653473e5c7333c69686ac92b7460b0c1d", "scope": "optional",
+                       "externalReferences": [{"type": "website", "url": "https://huggingface.co/kyutai/pocket-tts"}]})
+    for group, entries in json.loads((ROOT/"radio/downloads.json").read_bytes()).items():
+        for entry in entries:
+            components.append({"type": "machine-learning-model" if entry["name"].endswith(".gguf") else "library",
+                               "name": "radio/" + group + "/" + entry["name"], "version": entry["version"],
+                               "scope": "optional", "hashes": [{"alg": "SHA-256", "content": entry["digest"]}],
+                               "externalReferences": [{"type": "distribution", "url": entry["url"]}]})
     for key, data in json.loads((ROOT/"models.json").read_text(encoding="utf-8-sig")).items():
         url = data.get("source") or data.get("url") or f"https://huggingface.co/{data['repo']}/tree/{data['revision']}"
         components.append({"type":"library" if data.get("unpacked") or key in ("vulkan-runtime","bergamot-wasm","bergamot-node") else "machine-learning-model",
@@ -157,7 +167,7 @@ def main():
     if sys.version_info[:2] != (3, 12) or struct.calcsize("P") != 8:
         raise SystemExit("Use Windows CPython 3.12 x64.")
     payload = {}
-    for pattern in ("*.py", "capture/*.py", "radio/*.py", "radio/speech.ps1", "radio/pins.json", "VERSION", "models.json", "requirements*.txt", "engine-lock.txt", "assets/*"):
+    for pattern in ("*.py", "capture/*.py", "radio/*.py", "radio/speech.ps1", "radio/pins.json", "radio/downloads.json", "VERSION", "models.json", "requirements*.txt", "engine-lock.txt", "assets/*"):
         for file in ROOT.glob(pattern):
             if file.is_file():
                 payload[file.relative_to(ROOT).as_posix()] = file

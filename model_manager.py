@@ -22,6 +22,8 @@ def approval_text(plan):
     lines = [f"{key}    {volume(sum(files.values()))}" for key, files in plan.items() if files]
     total = sum(sum(files.values()) for files in plan.values())
     disk = ""
+    if plan.get("nllb"):
+        lines.append("NLLB · CC BY-NC 4.0 비상업용 모델입니다.")
     if plan.get("bergamot-node"):
         executable = CATALOG["bergamot-node"]["executable"]["bytes"]
         disk = f"\n실행 파일 압축 해제 포함 필요 공간  {volume(total + executable)}"

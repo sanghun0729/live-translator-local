@@ -157,7 +157,7 @@ def main():
     if sys.version_info[:2] != (3, 12) or struct.calcsize("P") != 8:
         raise SystemExit("Use Windows CPython 3.12 x64.")
     payload = {}
-    for pattern in ("*.py", "capture/*.py", "VERSION", "models.json", "requirements*.txt", "engine-lock.txt", "assets/*"):
+    for pattern in ("*.py", "capture/*.py", "radio/*.py", "radio/speech.ps1", "radio/pins.json", "VERSION", "models.json", "requirements*.txt", "engine-lock.txt", "assets/*"):
         for file in ROOT.glob(pattern):
             if file.is_file():
                 payload[file.relative_to(ROOT).as_posix()] = file

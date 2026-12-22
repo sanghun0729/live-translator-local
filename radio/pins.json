@@ -1,0 +1,30 @@
+{
+  "core": {
+    "bytes": 1956591231,
+    "sha256": "8a0514b3493c75a164fa061236c2d5a691d5b61e3c61eb36522793ec1a69d304",
+    "required": {
+      "app/server/faster_engine.py": 6831,
+      "app/server/hymt_translation.py": 24567,
+      "llama/llama-server.exe": 9728,
+      "models/Hy-MT3-1.8B-Q8_0.gguf": 1908528448,
+      "models/silero.onnx": 1289603
+    }
+  },
+  "pocket": {
+    "bytes": 712386194,
+    "sha256": "faf86935f84f0db71d0d458ad03a97541e8476b119177d4cb293c3a91761e4bf",
+    "required": {
+      "engine/Scripts/python.exe": 104952,
+      "p18.model": 59339,
+      "p18.safetensors": 111728528
+    }
+  },
+  "cuda": {
+    "bytes": 640561437,
+    "sha256": "78f71981904bd1bedda5364abe0e5d74f94b0e4250a9fedb67ad8350392c5ed7",
+    "required": {
+      "acceleration/ggml-cuda.dll": 594123776,
+      "acceleration/llama-server.exe": 9728
+    }
+  }
+}

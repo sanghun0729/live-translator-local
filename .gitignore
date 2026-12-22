@@ -4,3 +4,16 @@ __pycache__/
 *.pyc
 *.wav
 dist/
+
+# Private optional radio components and voice profiles
+*.gguf
+*.safetensors
+profiles.bin
+radio/components/
+radio/voice/
+radio/pocket/
+radio/acceleration/
+radio/llama/
+radio/server/
+radio/options.json
+radio/*.zip

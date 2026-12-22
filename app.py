@@ -110,6 +110,10 @@ class App:
                                       command=lambda: self.check_updates(manual=True))
         tk.Label(header, text="v" + updates.VERSION, bg=BG, fg=MUTED, font=("Segoe UI", 10)).pack(side="left", padx=10)
         self.update_button.pack(side="right")
+        self.radio = None
+        tk.Button(header, text="한→영 무전 · TTS", command=self.open_radio, bg=FIELD,
+                  fg=INK, activebackground=FIELD, activeforeground=MINT,
+                  padx=12, relief="flat", cursor="hand2").pack(side="right", padx=10)
 
         body = tk.Frame(root, bg=BG, padx=18)
         body.pack(fill="both", expand=True, pady=(0, 18))
@@ -305,6 +309,15 @@ class App:
         else:
             self.start()
 
+    def open_radio(self):
+        if self.busy:
+            self.status.set("설치 또는 업데이트가 끝난 뒤 열어 주세요.")
+            return
+        if self.radio is None:
+            from radio.manager import Manager
+            self.radio = Manager(self)
+        self.radio.show()
+
     def install_components(self, cuda):
         if cuda and not self.cuda_ready and not messagebox.askyesno("NVIDIA 구성 요소 설치",
                 "CUDA 라이브러리를 내려받습니다. 예상 다운로드 용량은 약 1.37 GB입니다. 진행할까요?",
@@ -354,6 +367,8 @@ class App:
             self.update_dialog_open = False
             win.destroy()
         def accept():
+            if self.radio and not self.radio.shutdown():
+                return
             dismiss()
             def fetch():
                 staged = updates.stage_launcher(release, lambda msg: self.events.put((None, {"kind":"status","message":msg})))
@@ -730,6 +745,8 @@ class App:
     def close(self):
         if self.busy:
             self.status.set("진행 중인 작업이 끝나면 창을 닫을 수 있습니다.")
+            return
+        if self.radio and not self.radio.shutdown():
             return
         self.close_detection()
         self.stop()

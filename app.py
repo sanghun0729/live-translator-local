@@ -110,6 +110,9 @@ class App:
                                       command=lambda: self.check_updates(manual=True))
         tk.Label(header, text="v" + updates.VERSION, bg=BG, fg=MUTED, font=("Segoe UI", 10)).pack(side="left", padx=10)
         self.update_button.pack(side="right")
+        tk.Button(header, text="라이선스", bg=BG, fg=MUTED, activebackground=FIELD,
+                  activeforeground="white", relief="flat", cursor="hand2",
+                  command=lambda: os.startfile(str(Path(__file__).with_name("THIRD-PARTY.txt")))).pack(side="right")
         self.radio = None
         tk.Button(header, text="한→영 무전 · TTS", command=self.open_radio, bg=FIELD,
                   fg=INK, activebackground=FIELD, activeforeground=MINT,

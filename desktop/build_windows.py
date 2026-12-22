@@ -3,7 +3,6 @@ from pathlib import Path
 import argparse
 import hashlib
 import json
-import email
 import shutil
 import os
 import struct
@@ -31,23 +30,22 @@ def file_hash(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def wheel_bundle(temp, dist):
-    wheels = temp / "wheels"
-    subprocess.run([sys.executable, "-m", "pip", "download", "--only-binary=:all:", "--disable-pip-version-check",
-                    "-r", str(ROOT / "engine-lock.txt"), "-d", str(wheels)], check=True)
-    archive = dist / "engine-win-x64.zip"
+def engine_components():
+    entries = json.loads((ROOT / "engine-windows.json").read_bytes())
+    pins = set((ROOT / "engine-lock.txt").read_text().splitlines())
+    if {e["name"] + "==" + e["version"] for e in entries} != pins or len(entries) != len(pins):
+        raise ValueError("Update engine-windows.json for the pinned Windows wheels.")
     components = []
-    with zipfile.ZipFile(archive, "w", zipfile.ZIP_STORED) as bundle:
-        for path in sorted(wheels.glob("*.whl")):
-            info = zipfile.ZipInfo(path.name, (2020, 1, 1, 0, 0, 0))
-            bundle.writestr(info, path.read_bytes())
-            with zipfile.ZipFile(path) as whl:
-                metadata = email.message_from_bytes(whl.read(next(n for n in whl.namelist() if n.endswith(".dist-info/METADATA"))))
-            name, version = metadata["Name"], metadata["Version"]
-            components.append({"type":"library", "name":name, "version":version,
-                               "purl":"pkg:pypi/" + name.lower().replace("_", "-") + "@" + version,
-                               "hashes":[{"alg":"SHA-256","content":file_hash(path)}]})
-    return archive, components
+    for item in entries:
+        name, version = item["name"], item["version"]
+        components.append({"type": "library", "name": name, "version": version,
+                           "purl": "pkg:pypi/" + name.lower().replace("_", "-") + "@" + version,
+                           "hashes": [{"alg": "SHA-256", "content": item["sha256"]}],
+                           "externalReferences": [{"type": "distribution", "url": item["url"]},
+                                                  {"type": "source-distribution", "url": item["source"]}]})
+    components.append({"type": "library", "name": "FFmpeg (PyAV Windows)", "version": "8.0-2",
+                       "externalReferences": [{"type": "vcs", "url": "https://github.com/PyAV-Org/pyav-ffmpeg/tree/8.0-2"}]})
+    return components
 
 
 def app_delta(previous, payload, full, output):
@@ -75,12 +73,12 @@ def app_delta(previous, payload, full, output):
     return file_hash(previous), digest, size, reused
 
 
-def sbom(components, runtime, engine, app, exe, delta=None):
+def sbom(components, runtime, sources, app, exe, delta=None):
     revision = "60064444db9d04915754d6fcf9ca80630ca6378b"
     components.append({"type": "library", "name": "improvement-translator", "version": revision,
                        "externalReferences": [{"type": "vcs", "url":
                            "https://github.com/sanghun0729/improvement-translator/tree/" + revision}]})
-    for file in (runtime, engine, app, exe, delta):
+    for file in (runtime, sources, app, exe, delta, ROOT / "THIRD-PARTY.txt"):
         if file is None:
             continue
         components.append({"type":"file", "name":file.name, "version":VERSION,
@@ -167,7 +165,7 @@ def main():
     if sys.version_info[:2] != (3, 12) or struct.calcsize("P") != 8:
         raise SystemExit("Use Windows CPython 3.12 x64.")
     payload = {}
-    for pattern in ("*.py", "capture/*.py", "radio/*.py", "radio/speech.ps1", "radio/pins.json", "radio/downloads.json", "VERSION", "models.json", "requirements*.txt", "engine-lock.txt", "assets/*"):
+    for pattern in ("*.py", "capture/*.py", "radio/*.py", "radio/speech.ps1", "radio/pins.json", "radio/downloads.json", "VERSION", "models.json", "requirements*.txt", "engine-lock.txt", "assets/*", "notices/*.txt"):
         for file in ROOT.glob(pattern):
             if file.is_file():
                 payload[file.relative_to(ROOT).as_posix()] = file
@@ -182,10 +180,12 @@ def main():
                 "translator-app.zip", "translator-delta.zip", "python-win-x64.zip", "engine-win-x64.zip"):
             raise ValueError("Move the previous archive out of the build output paths.")
         app = dest.parent / "translator-app.zip"
-        engine, components = wheel_bundle(temp, dest.parent)
-        config = temp / "distribution.json"
-        config.write_text(json.dumps({"size":engine.stat().st_size,"sha256":file_hash(engine)}),encoding="utf-8")
-        payload["distribution.json"] = config
+        components = engine_components()
+        payload["distribution.json"] = ROOT / "engine-windows.json"
+        sources = dest.parent / "media-sources.zip"
+        subprocess.run([sys.executable, str(ROOT / "desktop/media_sources.py")], check=True)
+        payload["THIRD-PARTY.txt"] = ROOT / "THIRD-PARTY.txt"
+        shutil.copyfile(ROOT / "THIRD-PARTY.txt", dest.parent / "THIRD-PARTY.txt")
         runtime_payload = runtime_files()
         rid = pack(runtime, runtime_payload)
         aid = pack(app, payload)
@@ -212,7 +212,7 @@ def main():
                         "/r:System.Windows.Forms.dll", "/r:System.Drawing.dll", "/r:System.IO.Compression.dll",
                         "/win32icon:" + str(ROOT / "assets/app.ico"),
                         "/out:" + str(dest), str(temp / "Launcher.cs")], check=True)
-    sbom(components, runtime, engine, app, dest, delta)
+    sbom(components, runtime, sources, app, dest, delta)
     print(dest, dest.stat().st_size, hashlib.sha256(dest.read_bytes()).hexdigest())
 
 

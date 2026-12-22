@@ -1,21 +1,33 @@
-# Windows 공개 배포 전 점검
+# Windows v0.16.0 배포 고지와 소스
 
-검토 범위는 v0.15.0의 로컬 배포 파일과 한→영 무전 기능을 포함한 시험 빌드입니다. 소스와 패키지에 대한 기술 점검이며 법률 의견이나 배포 승인을 대신하지 않습니다.
+[제3자 고지](../THIRD-PARTY.txt)와 [원문](../notices)은 앱에 포함됩니다. 메인 창의 라이선스 버튼에서 고지와 소스 다운로드 주소를 확인할 수 있습니다. 이 문서는 배포 파일과 원 배포처를 대조한 기록입니다.
 
-## 공개 전에 해결할 항목
+## v0.15.0에서 달라진 점
 
-| 대상 | 확인한 내용 | 공개 전 조치 |
-| --- | --- | --- |
-| 기본 엔진의 FFmpeg | 두 engine-win-x64.zip 모두 PyAV 16.0.1 휠의 avcodec DLL이 검사한 DLL과 바이트 단위로 일치합니다. avcodec_license()의 결과는 LGPL version 3 or later입니다. PyAV의 BSD 표기만으로는 포함된 DLL의 조건을 알 수 없습니다. | [FFmpeg 배포 안내](https://ffmpeg.org/legal.html)에 따라 바이너리와 일치하는 소스, 적용한 변경과 빌드 설정, 라이선스와 사용자 고지를 확인하고 소스 제공 경로를 마련하세요. 외부 코덱도 별도로 확인하세요. 현재 배포 자료에서 이 경로를 확인하지 못했습니다. |
-| 기본 엔진의 제3자 고지 | 휠 28개 중 CTranslate2 4.6.3, flatbuffers 25.12.19, sentencepiece 0.2.1, tokenizers 0.23.3에는 파일명에 LICENSE, COPYING 또는 NOTICE가 붙은 파일이 없습니다. 메타데이터 안의 문구까지 빠졌다는 의미는 아닙니다. | 버전별 원문과 포함된 네이티브 라이브러리의 저작권·고지를 확인하고 부족한 내용을 배포 파일에 보충하세요. SBOM은 구성 목록입니다. |
-| 소스와 Windows 런타임 | 저장소 최상위의 프로젝트 라이선스가 없습니다. 이전에 이식한 코드, 용어 자료, 아이콘 등의 공개 권한은 코드 검사만으로 확정할 수 없습니다. 빌드는 Visual Studio의 CRT DLL을 포함합니다. | 권리자가 공개 범위와 사용 조건을 정하고 [Microsoft 재배포 목록과 사용 자격](https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files)을 확인하세요. 기존 Python LICENSE.txt와 제3자 고지를 유지하세요. |
-| 비공개 구성 | 기존 폴더 가져오기는 해시로 검증한 사용자 보유 자료를 로컬에서 읽습니다. 기존 개인용 서버 코드와 용어집은 공개용 번역 경로에 필요하지 않습니다. | 설치 폴더 전체, 원본 ZIP, Pocket 승인 파일, 프로필, 녹음, 설정, 토큰, 로그는 게시하지 마세요. 실제 배포 ZIP과 증분 ZIP을 각각 열어 구성 목록을 대조하세요. |
+- 기존 기본 엔진 배포 파일에는 PyAV 16.0.1이 들어 있었습니다. v0.16.0부터는 기본 엔진 28개를 [파일별로 고정한 목록](../engine-windows.json)에 따라 사용자의 PC에서 PyPI로부터 직접 받습니다. SHA-256과 크기를 대조한 뒤 로컬에서 설치합니다. 기존 설치가 맞으면 다시 받지 않습니다.
+- 이전 휠에서 개별 원문 파일을 찾기 어려웠던 CTranslate2, flatbuffers, sentencepiece, tokenizers의 해당 버전 라이선스를 추가했습니다. 전용 Python의 LICENSE.txt와 Tk 고지를 유지하고 Tcl과 OpenSSL 원문도 별도로 제공합니다.
+- [SBOM](../sbom.cdx.json)에 배포 파일 해시, 기본 엔진 원본 주소, 선택 무전 구성과 별도 승인 모델이 포함됩니다. SBOM과 고지는 역할이 달라 둘 다 제공합니다.
+
+## FFmpeg와 외부 코덱
+
+[소스 ZIP 받기](https://github.com/sanghun0729/live-translator-local/releases/download/v0.16.0/media-sources.zip) · [소스 목록과 SHA-256](../desktop/media-sources.json) · [실제 빌드 설정](../notices/FFmpeg-configure.txt)
+
+v0.15.0의 avcodec DLL과 검사한 PyAV Windows 휠의 파일이 같았습니다. DLL의 avcodec_license() 결과는 LGPL version 3 or later입니다. [PyAV 16.0.1의 빌드 지정](https://github.com/PyAV-Org/PyAV/blob/v16.0.1/scripts/ffmpeg-latest.json)이 가리키는 [빌드 코드](https://github.com/PyAV-Org/pyav-ffmpeg/blob/8.0-2/scripts/build-ffmpeg.py)는 x264와 x265를 사용합니다. [상위 프로젝트의 패치](https://github.com/PyAV-Org/pyav-ffmpeg/blob/8.0-2/patches/ffmpeg.patch)도 확인했습니다. 전체 파일에 DLL의 LGPL 표시만 적용하지 마세요. 재배포 시 [FFmpeg 안내](https://ffmpeg.org/legal.html)와 구성별 조건을 검토해야 합니다.
+
+소스 묶음에는 빌드에 지정된 FFmpeg 8.0, x264, x265 등 19개 원본 압축 파일과 PyAV 및 pyav-ffmpeg의 태그별 소스 2개가 있습니다. 후자에 Windows 워크플로, 빌드 명령, 패치가 들어 있습니다. 각 구성의 저작권과 조건은 원본에 보존했습니다. 원본 해시와 빌드 자료를 대조했으며 전체 휠의 바이트 단위 재빌드까지 검증한 것은 아닙니다.
+
+저장소에서 `py -3.12 desktop/media_sources.py`를 실행하면 고정한 원본을 가져와 해시를 확인하고 dist/media-sources.zip을 만듭니다. 앱이 실행 중 이 묶음을 다운로드하지 않습니다.
+
+## 재배포 시 확인할 사항
+
+- 이 고지는 각 제3자 구성에 적용됩니다. 프로젝트 전체에 별도의 오픈소스 라이선스를 부여하지 않습니다. Windows 런타임의 재배포에는 [Microsoft 사용 조건](https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files)이 적용됩니다.
+- 개인용 폴더와 전용 규칙, 승인 모델, 프로필, 녹음, 토큰, 설정, 로그는 Git과 릴리스에서 제외합니다. 기존 폴더를 가져오는 기능은 사용자 PC에서만 작동합니다.
 
 ## 앱에서 직접 받는 선택 구성
 
 - [Hy-MT3 1.8B GGUF](https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF/blob/main/LICENSE.txt)는 Apache 2.0, [llama.cpp](https://github.com/ggml-org/llama.cpp/blob/b13598/LICENSE)는 MIT, [Whisper large-v3-turbo 변환본](https://huggingface.co/dropbox-dash/faster-whisper-large-v3-turbo)은 MIT로 표기됩니다. 모델과 [실행 파일](https://github.com/ggml-org/llama.cpp/releases/tag/b13598)은 사용자가 선택하면 원 배포처에서 받습니다. 바이너리 안의 OpenMP 등 부속 라이브러리 조건도 유지해야 합니다.
 - NVIDIA는 별도 선택 항목입니다. [CUDA 이용 조건](https://docs.nvidia.com/cuda/eula/index.html)과 cuDNN 조건을 확인하고 별도 검토 없이 NVIDIA 파일을 릴리스에 합치지 마세요.
-- [Pocket TTS](https://huggingface.co/kyutai/pocket-tts)는 CC BY 4.0 표기와 별개로 Hugging Face 계정 정보 공유와 접근 조건 동의가 필요합니다. 승인 파일은 사용자가 직접 지정합니다. 실행 환경은 PyPI와 PyTorch에서 받습니다. 서비스에서는 본인 음성만 허용하며 사칭과 기만 용도로 사용하지 않습니다. 재배포 시 출처, 변경 사항, 라이선스와 접근 조건을 함께 검토하세요.
+- [Pocket TTS](https://huggingface.co/kyutai/pocket-tts)는 CC BY 4.0 표기와 별개로 Hugging Face 계정 정보 공유와 접근 조건 동의가 필요합니다. 승인 파일은 사용자가 직접 지정합니다. 실행 환경은 PyPI와 PyTorch에서 받습니다. 앱에서는 본인 음성만 허용하며 사칭과 기만 용도로 사용하지 않습니다. 재배포 시 출처, 변경 사항, 라이선스와 접근 조건을 함께 검토하세요.
 - 일반 번역용 [NLLB](https://huggingface.co/facebook/nllb-200-distilled-600M)는 CC BY-NC 4.0이며 모델 카드는 연구용으로 명시합니다. 무료 제공만으로 비상업 조건이 충족된다고 단정할 수 없습니다. 상업적 이용이나 제품 배포에는 별도 검토가 필요합니다. 무전 번역은 NLLB 없이 설치할 수 있습니다.
 
 ## 빌드 검수

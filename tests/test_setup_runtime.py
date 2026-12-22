@@ -1,4 +1,5 @@
 """First-time engine installation in a running private Python process."""
+import json
 import sys
 import tempfile
 import unittest
@@ -31,3 +32,30 @@ class FirstInstallTests(unittest.TestCase):
                 self.assertFalse(setup.matches(lock))
                 setup.install_engine(False, lambda _: None)
                 self.assertTrue(setup.matches(lock))
+
+    def test_distribution_matches_immutable_pypi_wheels(self):
+        path = Path(__file__).resolve().parents[1] / "engine-windows.json"
+        entries = json.loads(path.read_bytes())
+        with patch.object(setup, "DIST", path), patch.object(setup, "BASE", path.with_name("engine-lock.txt")), \
+                patch.object(setup, "fetch_checked") as fetch:
+            setup.download_wheels(path.parent, lambda _: None)
+            self.assertEqual(fetch.call_count, len(entries))
+            self.assertEqual(len({e["filename"] for e in entries}), len(entries))
+            for call in fetch.call_args_list:
+                e, target, _ = call.args
+                self.assertEqual(target.name, e["filename"])
+                self.assertTrue(e["url"].startswith("https://files.pythonhosted.org/"))
+                self.assertRegex(e["sha256"], r"^[0-9a-f]{64}$")
+                self.assertGreater(e["size"], 0)
+
+    def test_bad_wheel_source_or_version_stops_before_network(self):
+        path = Path(__file__).resolve().parents[1] / "engine-windows.json"
+        with tempfile.TemporaryDirectory() as tmp, patch.object(setup, "BASE", path.with_name("engine-lock.txt")), \
+                patch.object(setup, "DIST", Path(tmp) / "manifest"), patch.object(setup, "fetch_checked") as fetch:
+            for key, value in (("filename", "../a.whl"), ("version", "99"), ("url", "https://example.com/a.whl")):
+                entries = json.loads(path.read_bytes())
+                entries[-1][key] = value
+                setup.DIST.write_text(json.dumps(entries), encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    setup.download_wheels(Path(tmp), lambda _: None)
+            fetch.assert_not_called()

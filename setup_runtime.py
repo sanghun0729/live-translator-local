@@ -9,9 +9,9 @@ import subprocess
 import sys
 import tempfile
 import json
-import zipfile
+from urllib.parse import urlsplit
 from contextlib import ExitStack
-from updates import VERSION, REPO, fetch_checked
+from updates import fetch_checked
 
 from models import ROOT
 
@@ -33,6 +33,29 @@ def matches(path):
     return True
 
 
+def download_wheels(work, notify):
+    """Only fetch the immutable Windows files specified by the verified app payload."""
+    entries = json.loads(DIST.read_text(encoding="utf-8"))
+    expected = set(BASE.read_text(encoding="utf-8").splitlines())
+    if not entries or {e["name"] + "==" + e["version"] for e in entries} != expected or len(entries) != len(expected):
+        raise ValueError("엔진 패키지 버전이 맞지 않습니다. 앱을 복구하세요.")
+    for e in entries:
+        name = e["filename"]
+        url = urlsplit(e["url"])
+        if (url.scheme != "https" or url.netloc != "files.pythonhosted.org"
+                or not url.path.endswith("/" + name) or Path(name).name != name
+                or ":" in name or not name.endswith(".whl")):
+            raise ValueError("공식 PyPI 배포 파일이 아닙니다.")
+    total = sum(e["size"] for e in entries)
+    received = 0
+    for entry in entries:
+        def progress(fraction):
+            rate = (received + fraction * entry["size"]) / total
+            notify(f"PyPI 기본 엔진 · {entry['name']} · {rate:.0%}")
+        fetch_checked(entry, work / entry["filename"], progress)
+        received += entry["size"]
+
+
 def install_engine(cuda, notify, *, repair_base=False):
     import msvcrt
     python = Path(sys.executable).with_name("python.exe")
@@ -48,16 +71,7 @@ def install_engine(cuda, notify, *, repair_base=False):
             sources = []
             if DIST.is_file() and (repair_base or not matches(BASE)):
                 work = Path(stack.enter_context(tempfile.TemporaryDirectory(dir=sys.prefix)))
-                meta = json.loads(DIST.read_text(encoding="utf-8"))
-                meta["url"] = f"https://github.com/{REPO}/releases/download/v{VERSION}/engine-win-x64.zip"
-                archive = work / "engine.zip"
-                notify("GitHub에서 번역 엔진을 받는 중…")
-                fetch_checked(meta, archive, lambda n: notify(f"번역 엔진 다운로드 · {n:.0%}"))
-                with zipfile.ZipFile(archive) as bundle:
-                    for member in bundle.infolist():
-                        if Path(member.filename).name != member.filename or not member.filename.endswith(".whl"):
-                            raise ValueError("엔진 패키지 구성이 잘못되었습니다.")
-                    bundle.extractall(work)
+                download_wheels(work, notify)
                 sources = ["--no-index", "--find-links", str(work)]
             for req in ([BASE, NVIDIA] if cuda else [BASE]):
                 repair = req == BASE and repair_base

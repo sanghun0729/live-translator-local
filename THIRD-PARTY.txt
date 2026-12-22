@@ -1,0 +1,92 @@
+Live Translator Local  |  오픈소스 고지와 소스 받기
+Windows v0.16.0
+
+프로그램 소스
+https://github.com/sanghun0729/live-translator-local/tree/v0.16.0
+배포 구성과 SHA-256
+https://github.com/sanghun0729/live-translator-local/releases/download/v0.16.0/sbom.cdx.json
+미디어 소스와 빌드 자료 (설치할 때 받을 필요 없음)
+https://github.com/sanghun0729/live-translator-local/releases/download/v0.16.0/media-sources.zip
+라이선스 원문 모음
+https://github.com/sanghun0729/live-translator-local/tree/v0.16.0/notices
+
+1. 미디어 라이브러리와 소스
+
+이 프로그램은 PyAV를 통해 FFmpeg 라이브러리를 사용합니다. Windows 기본 엔진은
+PyAV 16.0.1과 FFmpeg 8.0을 사용합니다. v0.16.0부터 사용자의 PC에서 PyPI 원본
+휠을 직접 받고 파일 크기와 SHA-256을 검증합니다. 이번 GitHub 배포 파일과
+Discord 설치 EXE에는 이 휠이나 미디어 DLL을 포함하지 않습니다.
+
+기존 v0.15.0의 engine-win-x64.zip에 포함됐던 동일 버전도 아래 자료를 참고하세요.
+PyAV의 BSD 라이선스는 FFmpeg 및 별도 코덱에 일괄 적용되지 않습니다.
+이 Windows DLL의 avcodec_license()는 LGPL version 3 or later를 표시합니다.
+PyAV의 8.0-2 빌드에는 FFmpeg 설정을 바꾸는 패치와 x264, x265가 포함돼 있습니다.
+두 코덱에는 별도의 GPL 또는 상용 라이선스 조건이 있습니다. DLL 표시만으로
+전체 묶음을 LGPL로 간주하지 마세요. 프로그램 측에서 이 휠을 수정하지 않았습니다.
+각 구성 요소의 저작권 고지와 원문은 소스 압축 파일 안에도 있습니다.
+해당 라이선스가 보장하는 라이브러리 교체, 수정 및 수정 사항 디버깅을 위한
+역공학을 제한하지 않습니다. 소프트웨어는 해당 라이선스의 무보증 조건을 따릅니다.
+
+media-sources.zip을 풀면 media-sources.json에 원본 URL과 해시가 있습니다.
+sources/ffmpeg-8.0.tar.xz는 FFmpeg 원본입니다. PyAV-v16.0.1.zip 안의
+scripts/ffmpeg-latest.json과 .github/workflows/tests.yml에서 Windows 빌드의
+공급처를 확인할 수 있습니다. pyav-ffmpeg-8.0-2.zip에는 patches 디렉터리와
+scripts/build-ffmpeg.py, scripts/cibuildpkg.py, .github/workflows/build-ffmpeg.yml이
+있습니다. 이 워크플로의 Windows x64 community 빌드 환경과 명령을 사용하세요.
+외부 라이브러리 소스는 sources 폴더에 함께 두었습니다. 실제 DLL에서 확인한
+설정은 notices/FFmpeg-configure.txt에 기록했습니다.
+원본 빌드 자료와 고지
+https://github.com/PyAV-Org/PyAV/tree/v16.0.1
+https://github.com/PyAV-Org/pyav-ffmpeg/tree/8.0-2
+https://ffmpeg.org/legal.html
+notices/PyAV.txt
+notices/FFmpeg-LICENSE.md.txt
+notices/FFmpeg-COPYING.LGPLv3.txt
+notices/FFmpeg-COPYING.GPLv3.txt
+
+2. 기본 엔진 및 Windows 실행 환경
+
+앱 폴더의 distribution.json에 28개 기본 엔진 파일의 버전, 다운로드 주소, 소스
+또는 프로젝트 주소와 해시를 기록했습니다. 설치된 패키지의 고지와 메타데이터는
+전용 Python 폴더의 Lib/site-packages 안에 있습니다. 휠에서 별도 원문을
+찾기 어려운 다음 패키지는 버전별 라이선스를 앱 폴더에 추가했습니다.
+
+CTranslate2 4.6.3  MIT  notices/CTranslate2.txt
+https://github.com/OpenNMT/CTranslate2/tree/v4.6.3
+FlatBuffers 25.12.19  Apache 2.0  notices/flatbuffers.txt
+https://github.com/google/flatbuffers/tree/v25.12.19
+SentencePiece 0.2.1  Apache 2.0  notices/sentencepiece.txt
+https://github.com/google/sentencepiece/tree/v0.2.1
+Tokenizers 0.23.3  Apache 2.0  notices/tokenizers.txt
+https://github.com/huggingface/tokenizers/tree/v0.23.3
+faster-whisper 1.2.1  MIT  notices/faster-whisper.txt
+https://github.com/SYSTRAN/faster-whisper/tree/v1.2.1
+
+CPython 3.12.10과 부속 소프트웨어 고지는 전용 Python 폴더의 LICENSE.txt,
+Tk는 tcl/tk8.6/license.terms, Tcl은 앱 폴더의 notices/Tcl.txt를 참고하세요.
+OpenSSL 3.0.16은 notices/OpenSSL.txt, pip는 ensurepip의 휠에 고지가 있습니다.
+Microsoft Visual C++ 런타임에는 Microsoft의 재배포 조건이 적용됩니다.
+https://www.python.org/downloads/release/python-31210/
+https://learn.microsoft.com/cpp/windows/redistributing-visual-cpp-files
+
+3. 선택 모델 및 도구
+
+Whisper와 llama.cpp는 MIT입니다. 각각 notices/Whisper.txt와 notices/llama.cpp.txt,
+whisper.cpp는 assets/whisper.cpp-LICENSE.txt를 참고하세요.
+Tencent Hy-MT3 1.8B GGUF는 Apache 2.0입니다.
+https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF/blob/main/LICENSE.txt
+Meta NLLB-200 distilled 600M과 INT8 변환본은 CC BY-NC 4.0 비상업용입니다.
+https://huggingface.co/facebook/nllb-200-distilled-600M
+https://huggingface.co/JustFrederik/nllb-200-distilled-600M-ct2-int8
+https://creativecommons.org/licenses/by-nc/4.0/
+Kyutai Pocket TTS 가중치는 CC BY 4.0 표기와 별도 접근 조건이 있습니다.
+본인이 접근 승인을 받은 파일과 본인 음성만 사용하세요. 사칭과 기만을 금합니다.
+https://huggingface.co/kyutai/pocket-tts
+https://creativecommons.org/licenses/by/4.0/
+Mozilla Bergamot은 assets/Mozilla-MPL-2.0.txt, Node.js는 모델 폴더 안
+node.zip의 LICENSE를 참고하세요. Mozilla 소스와 변경된 앱 연결 코드는 아래에 있습니다.
+https://github.com/mozilla/translations/tree/eea6e5a80aa4ddd86d9cc35ce9a65b79aa3ab96d
+https://github.com/sanghun0729/live-translator-local/blob/v0.16.0/assets/bergamot.cjs
+NVIDIA CUDA 및 cuDNN에는 NVIDIA 조건이 적용됩니다.
+https://docs.nvidia.com/cuda/eula/index.html
+다른 선택 구성의 원 배포처와 버전은 models.json, radio/downloads.json 및 SBOM에 있습니다.

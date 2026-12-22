@@ -226,7 +226,7 @@ internal static class Launcher {
                 var accent = Color.FromArgb(169,173,255);
                 form.Controls.Add(Label("Live Translator Local   /   v" + VersionText,28,23,480,28,12,accent,true));
                 form.Controls.Add(Label(upgrade ? "업데이트 설치" : "번역기를 설치할 위치",26,61,510,52,23,Color.White,true));
-                var message = Label("GitHub에서 앱 전용 Python과 번역 엔진을 받습니다.\n모델 파일도 선택한 폴더에 저장됩니다.",28,123,505,60,11,Color.Gainsboro,false);
+                var message = Label("GitHub에서 앱과 Python을, PyPI에서 번역 엔진을 받습니다.\n모델 파일도 선택한 폴더에 저장됩니다.",28,123,505,60,11,Color.Gainsboro,false);
                 form.Controls.Add(message);
                 var path = new TextBox {Left=28,Top=200,Width=397,Text=known ? previous : Path.Combine(
                     Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs","Live Translator Local"),

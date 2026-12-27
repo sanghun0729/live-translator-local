@@ -6,7 +6,7 @@
     "component": {
       "type": "application",
       "name": "Live Translator Local",
-      "version": "0.16.0"
+      "version": "0.17.0"
     }
   },
   "components": [
@@ -649,9 +649,14 @@
       ]
     },
     {
+      "type": "library",
+      "name": "squad-offline-rules",
+      "version": "2e88e66ae361b2ca60c2e7b89d0afa14f23deeaf"
+    },
+    {
       "type": "file",
       "name": "python-win-x64.zip",
-      "version": "0.16.0",
+      "version": "0.17.0",
       "hashes": [
         {
           "alg": "SHA-256",
@@ -662,55 +667,55 @@
     {
       "type": "file",
       "name": "media-sources.zip",
-      "version": "0.16.0",
+      "version": "0.17.0",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "fc7fa640bc6c31b1ddaf8137660e1a3963a5ee7ca8942c12fda766697314f0ca"
+          "content": "95fc4d91111f7ab8f43f1be6deb79f26a8f4ddceceefa85a7048a8a60271e8ec"
         }
       ]
     },
     {
       "type": "file",
       "name": "translator-app.zip",
-      "version": "0.16.0",
+      "version": "0.17.0",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "487be3613ce610aae4468e69d362cca4580d64b1673d5cf96a553bb10d2776f5"
+          "content": "d94da994e185eadc5407b7158be1212a35b8e27cde3b1471a9a1c7ee159ad201"
         }
       ]
     },
     {
       "type": "file",
       "name": "LiveTranslatorLocal.exe",
-      "version": "0.16.0",
+      "version": "0.17.0",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "c6756ccf7f2993ed6724e0095860c393f7f5d815933ace42dbcaa49947a8297e"
+          "content": "b86199686aa78c17d9acd7700dd4e8b8ce6ec4dfde230500dae0580ba930266e"
         }
       ]
     },
     {
       "type": "file",
       "name": "translator-delta.zip",
-      "version": "0.16.0",
+      "version": "0.17.0",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "3e9e02c3952e6076e8ce690cfb1d6fb098b6a25991a8450e0053e990ae8ff7e4"
+          "content": "4dc56b4b2c9e6d63dcdafff96b0e448547ec884573743d445fbf68d8cf68b3e7"
         }
       ]
     },
     {
       "type": "file",
       "name": "THIRD-PARTY.txt",
-      "version": "0.16.0",
+      "version": "0.17.0",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "54132405504d0b7535feab7995a37e45f95218cab07a61b1965d433d144cbd06"
+          "content": "35f4bdd9c9c4ca926bfaa06ba3b6edb885229564599988ca619f3f8d76ef713c"
         }
       ]
     },
@@ -3371,6 +3376,167 @@
         {
           "type": "distribution",
           "url": "https://download-r2.pytorch.org/whl/cu128/torch-2.11.0%2Bcu128-cp312-cp312-win_amd64.whl"
+        }
+      ]
+    },
+    {
+      "type": "machine-learning-model",
+      "name": "TinyASR-R",
+      "version": "7a22af6ecb5b28aab96afb92be6b528b079a4d7d",
+      "scope": "optional",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://huggingface.co/TelegramMessenger/TinyASR/tree/7a22af6ecb5b28aab96afb92be6b528b079a4d7d"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "TinyASR-R/en-ru-uk.tzf.gz",
+      "scope": "optional",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://huggingface.co/TelegramMessenger/TinyASR/resolve/7a22af6ecb5b28aab96afb92be6b528b079a4d7d/models/en-ru-uk.tzf.gz"
+        }
+      ]
+    },
+    {
+      "type": "machine-learning-model",
+      "name": "TinyASR-E",
+      "version": "7a22af6ecb5b28aab96afb92be6b528b079a4d7d",
+      "scope": "optional",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://huggingface.co/TelegramMessenger/TinyASR/tree/7a22af6ecb5b28aab96afb92be6b528b079a4d7d"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "TinyASR-E/en-es-it-pt.tzf.gz",
+      "scope": "optional",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "7f2dcfcf16abd076769291aff538afa48ae08697c1ec69b90c7b9896f28b2e20"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://huggingface.co/TelegramMessenger/TinyASR/resolve/7a22af6ecb5b28aab96afb92be6b528b079a4d7d/models/en-es-it-pt.tzf.gz"
+        }
+      ]
+    },
+    {
+      "type": "machine-learning-model",
+      "name": "tinyasr-vad",
+      "version": "7a22af6ecb5b28aab96afb92be6b528b079a4d7d",
+      "scope": "optional",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://huggingface.co/TelegramMessenger/TinyASR/tree/7a22af6ecb5b28aab96afb92be6b528b079a4d7d"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "tinyasr-vad/silero_vad.onnx.gz",
+      "scope": "optional",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://huggingface.co/TelegramMessenger/TinyASR/resolve/7a22af6ecb5b28aab96afb92be6b528b079a4d7d/models/silero_vad.onnx.gz"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "tinyasr-wasm",
+      "version": "39021c5372df3d311c9968583c60331e03ab097b",
+      "scope": "optional",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://github.com/dkaraush/tinyasr/tree/39021c5372df3d311c9968583c60331e03ab097b"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "tinyasr-wasm/tinyasr-relaxed.wasm",
+      "scope": "optional",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "02f5b68c069a71596817992adfdfeb1657e979b39fdb9463c48ecbef7acf1e1d"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://raw.githubusercontent.com/dkaraush/tinyasr/39021c5372df3d311c9968583c60331e03ab097b/web/tinyasr-relaxed.wasm"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "tinyasr-wasm/tinyasr.wasm",
+      "scope": "optional",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "feaf674f85b66ff80243397f3c10f103d5eef92ffae277490601ea45af2eb0e7"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://raw.githubusercontent.com/dkaraush/tinyasr/39021c5372df3d311c9968583c60331e03ab097b/web/tinyasr.wasm"
         }
       ]
     }

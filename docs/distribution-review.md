@@ -1,8 +1,13 @@
-# Windows v0.16.0 배포 고지와 소스
+# Windows v0.17.0 배포 고지와 소스
 
 [제3자 고지](../THIRD-PARTY.txt)와 [원문](../notices)은 앱에 포함됩니다. 메인 창의 라이선스 버튼에서 고지와 소스 다운로드 주소를 확인할 수 있습니다. 이 문서는 배포 파일과 원 배포처를 대조한 기록입니다.
 
-## v0.15.0에서 달라진 점
+## v0.17.0 선택 구성
+
+- TinyASR 영어 팩과 감지 모델, WebAssembly 실행 파일은 사용자가 선택한 경우에만 원 배포처에서 다운로드합니다. [고정 버전과 해시](../models.json), [엔진 소스](https://github.com/dkaraush/tinyasr/tree/39021c5372df3d311c9968583c60331e03ab097b), [모델](https://huggingface.co/TelegramMessenger/TinyASR/tree/7a22af6ecb5b28aab96afb92be6b528b079a4d7d), [라이선스](../notices/TinyASR.txt)를 확인하세요.
+- 배포 ZIP에는 연동 코드와 고지문이 들어 있습니다. TinyASR 실행 파일, 모델, 개인 빌드 DLL은 제외합니다. 게임용 번역 규칙은 [기준 커밋](../desktop/squad-sync.json)을 SBOM에 기록합니다.
+
+## v0.16.0의 기본 엔진 변경
 
 - 기존 기본 엔진 배포 파일에는 PyAV 16.0.1이 들어 있었습니다. v0.16.0부터는 기본 엔진 28개를 [파일별로 고정한 목록](../engine-windows.json)에 따라 사용자의 PC에서 PyPI로부터 직접 받습니다. SHA-256과 크기를 대조한 뒤 로컬에서 설치합니다. 기존 설치가 맞으면 다시 받지 않습니다.
 - 이전 휠에서 개별 원문 파일을 찾기 어려웠던 CTranslate2, flatbuffers, sentencepiece, tokenizers의 해당 버전 라이선스를 추가했습니다. 전용 Python의 LICENSE.txt와 Tk 고지를 유지하고 Tcl과 OpenSSL 원문도 별도로 제공합니다.
@@ -10,7 +15,7 @@
 
 ## FFmpeg와 외부 코덱
 
-[소스 ZIP 받기](https://github.com/sanghun0729/live-translator-local/releases/download/v0.16.0/media-sources.zip) · [소스 목록과 SHA-256](../desktop/media-sources.json) · [실제 빌드 설정](../notices/FFmpeg-configure.txt)
+[소스 ZIP 받기](https://github.com/sanghun0729/live-translator-local/releases/download/v0.17.0/media-sources.zip) · [소스 목록과 SHA-256](../desktop/media-sources.json) · [실제 빌드 설정](../notices/FFmpeg-configure.txt)
 
 v0.15.0의 avcodec DLL과 검사한 PyAV Windows 휠의 파일이 같았습니다. DLL의 avcodec_license() 결과는 LGPL version 3 or later입니다. [PyAV 16.0.1의 빌드 지정](https://github.com/PyAV-Org/PyAV/blob/v16.0.1/scripts/ffmpeg-latest.json)이 가리키는 [빌드 코드](https://github.com/PyAV-Org/pyav-ffmpeg/blob/8.0-2/scripts/build-ffmpeg.py)는 x264와 x265를 사용합니다. [상위 프로젝트의 패치](https://github.com/PyAV-Org/pyav-ffmpeg/blob/8.0-2/patches/ffmpeg.patch)도 확인했습니다. 전체 파일에 DLL의 LGPL 표시만 적용하지 마세요. 재배포 시 [FFmpeg 안내](https://ffmpeg.org/legal.html)와 구성별 조건을 검토해야 합니다.
 

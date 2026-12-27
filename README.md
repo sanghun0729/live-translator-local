@@ -110,7 +110,7 @@ Ryzen 7 5800H에서 게임 음성 19초를 세 구간으로 나눠 예열 후 �
 
 | 연산 장치 | 음성 인식 | 번역 | 실행 조건 |
 |---|---|---|---|
-| CPU | faster-whisper 또는 Cohere | CPU | SSE 4.1 이상 x64 CPU |
+| CPU | faster-whisper, Cohere, 영어 TinyASR | CPU | SSE 4.1 이상 x64 CPU |
 | NVIDIA CUDA | faster-whisper 또는 Cohere | NVIDIA GPU 또는 CPU | CUDA 12 호환 드라이버와 FP16 지원 GPU |
 | Radeon Vulkan | whisper.cpp | CPU | Vulkan을 지원하는 AMD GPU 및 드라이버 |
 
@@ -137,6 +137,20 @@ CPU와 NVIDIA에서 tiny는 이 모드의 음성 인식 후보를 3개 비교합
 - 자주 생기는 오인식 문구와 전체 결과가 일치하면 자막을 생략합니다. 실제로 같은 말을 해도 빠질 수 있습니다. CPU·NVIDIA Whisper는 신뢰도가 낮거나 반복이 심한 구간도 걸러냅니다. 같은 언어 조합의 번역은 작업이 끝날 때까지 최대 512개를 메모리에 보관합니다.
 - 오류 기록은 `%LOCALAPPDATA%\LiveTranslatorLocal\logs\worker.log`에서 확인하세요. 다음 작업 시작 시 1 MB를 넘으면 이전 파일 하나를 남깁니다. 공유 전 개인 경로 등을 확인하세요.
 - `적용`을 누르면 진행 중인 번역에도 반영되고 다음 실행까지 저장됩니다. `기본값으로 되돌리기`를 누른 후 `적용`하면 감지 설정만 초기화됩니다. `취소`로 닫으면 기존 값이 유지됩니다.
+
+### TinyASR 영어 팩 비교하기 (개발 브랜치)
+
+말하는 언어를 `영어`, 연산 장치를 `CPU`로 선택하세요. 음성 인식 모델에서 `TinyASR-R` 또는 `TinyASR-E`를 고르고 `모델 관리 · PC 테스트`를 엽니다. 두 모델을 함께 체크해 테스트하거나 원하는 팩만 내려받을 수 있습니다. 필요한 파일과 다운로드 용량을 확인하고 승인한 뒤 진행합니다. 공개된 v0.16.0에는 이 선택 항목이 없습니다.
+
+| 모델 | 영어 팩 | 팩 단독 | Bergamot 포함 첫 설치 | NLLB 포함 첫 설치 |
+| --- | --- | ---: | ---: | ---: |
+| TinyASR-R | en-ru-uk | 33.4 MB | 116.5 MB | 705.0 MB |
+| TinyASR-E | en-es-it-pt | 32.2 MB | 115.3 MB | 703.8 MB |
+
+- 처음에는 R을 권합니다. E는 영어 비교용 대체 팩입니다. 두 팩 모두 이 앱에서는 영어 입력만 지원합니다. 가벼운 영어→한국어 조합은 Bergamot입니다. 다른 출력 언어에는 NLLB를 사용하세요.
+- 표에는 기본 엔진 설치 후 새로 받을 파일의 용량을 표시했습니다. 일반 설치는 공식 WebAssembly 실행 파일과 음성 감지 파일, 앱 전용 Node.js를 사용합니다. Bergamot과 Node.js를 공유합니다. 음성 인식은 CPU 한 스레드에서 실행합니다. 기존에 시험한 네이티브 DLL과 해시가 일치하는 로컬 구성은 CPU 스레드 설정을 사용합니다. DLL은 배포 파일에 넣지 않습니다.
+- 밀리터리 게임에서는 영어 무전 용어와 선택한 지도·모드를 인식 단계에 전달하고 기존 번역 보정을 적용합니다. 짧은 예제로 측정한 인식 오류와 속도는 게임 무전 정확도를 보장하지 않습니다. [실제 무전 29건 비교](reports/tinyasr.md)
+- [Telegram TinyASR 모델](https://huggingface.co/TelegramMessenger/TinyASR)과 [실행 엔진](https://github.com/dkaraush/tinyasr/tree/39021c5372df3d311c9968583c60331e03ab097b)은 사용자가 선택하는 경우에만 받습니다. [GPL 3.0 원문](notices/TinyASR.txt)
 
 ### Cohere로 음성 인식하기
 

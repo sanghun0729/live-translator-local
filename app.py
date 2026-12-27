@@ -256,7 +256,11 @@ class App:
         self.program.configure(state="normal" if idle and self.base_ready else "disabled")
         self.refresh.configure(state="normal" if idle and self.base_ready else "disabled")
         self.detect_button.configure(state="disabled" if self.busy else "normal")
-        self.mode_hint.configure(text=models.GUIDE[DEVICES[self.device.get()]])
+        hint = models.GUIDE[DEVICES[self.device.get()]]
+        if self.model.get() in models.TINYASR:
+            runtime = "네이티브" if models.tinyasr_native() else "WASM 1스레드"
+            hint = f"영어 CPU 실험용 · {runtime}. 게임 무전의 숫자와 차량명은 잘못 인식할 수 있습니다."
+        self.mode_hint.configure(text=hint)
         self.compare.configure(state="normal" if idle and self.base_ready else "disabled")
         self.download.configure(state="normal" if idle and self.engine_ready() else "disabled")
         self.update_button.configure(state="normal" if idle and not self.checking else "disabled")
@@ -636,6 +640,7 @@ class App:
         rows = [
             ("구성", "다운로드", "CPU 모드 RAM", "NVIDIA VRAM¹"),
             ("tiny + Bergamot · CPU 영→한", "157.6 MB³", "645 MiB³", "—"),
+            ("TinyASR-R / E · 영어 CPU", "33.4 / 32.2 MB⁵", "여유 2 GiB 권장", "—"),
             ("tiny", "708 MB", "939 MiB", "858 MiB"),
             ("base", "778 MB", "1,015 MiB", "986 MiB"),
             ("small", "1,116 MB", "1,262 MiB", "1,210 MiB"),
@@ -648,6 +653,7 @@ class App:
             for j, value in enumerate(row):
                 ttk.Label(frame, text=value).grid(row=i, column=j, sticky="w", padx=6, pady=4)
         ttk.Label(frame, text="Ryzen 7 5800H · RTX 3070 Laptop 8 GiB · 4.1초 합성 음성 기준\n"
+                  "⁵ 영어 팩 단독 용량입니다. 감지·실행 환경과 번역기는 별도로 계산됩니다.\n"
                   "⁴ Cohere는 NLLB 포함입니다. 실행 파일은 CPU 151 MB 또는 NVIDIA 2.79 GB 별도입니다.\n"
                   "Cohere RAM은 자식 프로세스 포함 관측값이며 VRAM은 시험 시작 시 권장 여유량입니다.\n"
                   "³ 경량 구성은 실행 환경 포함 다운로드, 게임·면접 등에서 관측한 프로세스 메모리 합계입니다.\n"

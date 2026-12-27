@@ -15,7 +15,8 @@ MULTILINGUAL = ("tiny", "base", "small")
 TURBO = "large-v3-turbo"
 RADEON_EN = "base.en-q5_1"
 COHERE = ("Cohere-Nano", "Cohere-2B")
-SIZES = ("tiny", "base", RADEON_EN, "small", TURBO, *COHERE)
+TINYASR = ("TinyASR-R", "TinyASR-E")
+SIZES = ("tiny", "base", RADEON_EN, "small", TURBO, *COHERE, *TINYASR)
 TRANSLATORS = {"다국어 · NLLB": "nllb", "경량 · Bergamot": "bergamot"}
 
 
@@ -38,7 +39,22 @@ def available_models(device, source="en"):
         return (*MULTILINGUAL, TURBO, *COHERE)
     if device == "vulkan" and source == "en":
         return ("tiny", "base", RADEON_EN, "small")
-    return (*MULTILINGUAL, *COHERE) if device == "cpu" else MULTILINGUAL
+    if device == "cpu":
+        return MULTILINGUAL + COHERE + (TINYASR if source == "en" else ())
+    return MULTILINGUAL
+
+
+def tinyasr_native():
+    """Only use the verified Windows x64 build. Other installs use the upstream WASM."""
+    dll = MODELS / "tinyasr-native" / CATALOG["tinyasr-wasm"]["revision"] / "tinyasr.dll"
+    try:
+        with dll.open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        if digest == "0248af0ae23dfc9466e00eccb4c883e4a259e96199009636dc4e0af1eb36ad88":
+            return dll.resolve()
+    except OSError:
+        pass
+    return None
 
 
 def requirements(device, sizes, translator="nllb"):
@@ -50,6 +66,10 @@ def requirements(device, sizes, translator="nllb"):
     keys = ["ggml-" + size if device == "vulkan" else size for size in sizes]
     if any(size in COHERE for size in sizes):
         keys.extend(("cohere-lib", "cohere-cuda" if device in CUDA_MODES else "cohere-cpu"))
+    if any(size in TINYASR for size in sizes):
+        keys.append("tinyasr-vad")
+        if not tinyasr_native():
+            keys.extend(("tinyasr-wasm", "bergamot-node"))
     if keys:
         keys.extend(("bergamot-en-ko", "bergamot-wasm", "bergamot-node") if translator == "bergamot" else ("nllb",))
         if device == "vulkan":

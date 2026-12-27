@@ -5,7 +5,7 @@ import sys
 from collections import OrderedDict
 from pathlib import Path
 
-from models import CUDA_MODES, COHERE, RADEON_EN, installed, model_dir, requirements
+from models import CUDA_MODES, COHERE, TINYASR, RADEON_EN, installed, model_dir, requirements
 
 PROFILES = {"일반": "general", "밀리터리 게임": "military"}
 
@@ -105,7 +105,12 @@ class Engine:
         speech_precision = (compute_type("cuda", ctranslate2.get_supported_compute_types("cuda"))
                             if device == "hybrid" and model not in COHERE else precision)
         self.radeon = device == "vulkan"
-        if model in COHERE:
+        if model in TINYASR:
+            from tinyasr import load, game_hint
+            hint = game_hint(map_name, map_mode) if profile == "military" else ""
+            self.asr = load(model, threads, hint)
+            self.device_name = f"CPU · {model} {self.asr.backend}"
+        elif model in COHERE:
             from cohere_asr import Cohere
             self.asr = Cohere(model, asr_device, threads)
             self.device_name = asr_device.upper() + " · Cohere"
@@ -132,7 +137,7 @@ class Engine:
                                         inter_threads=1, intra_threads=threads)
 
     def transcribe(self, samples, source, *, count_tokens=False, beam=1, prompt=None):
-        if self.model in COHERE:
+        if self.model in COHERE + TINYASR:
             original, tokens = self.asr.recognize(samples, source)
             return ("" if hallucinated(original) else original), tokens
         if self.radeon:
@@ -156,25 +161,26 @@ class Engine:
         self.warnings = ()
         self.partial = False
         game_enko = self.profile == "military" and (source, target) == ("en", "ko")
-        if (game_enko or self.model in COHERE) and isinstance(samples, (str, os.PathLike)):
+        if (game_enko or self.model in COHERE + TINYASR) and isinstance(samples, (str, os.PathLike)):
             from faster_whisper.audio import decode_audio
             samples = decode_audio(str(samples), sampling_rate=16000)
         beam = 3 if game_enko and self.model == "tiny" and not self.radeon else 1
         original, _ = self.transcribe(samples, source, beam=beam)
         if not original:
             return None
-        retry_available = True
+        retry_available = self.model not in TINYASR
         model_text = original
         if game_enko:
             import game_phrases
-            if self.model not in COHERE and samples is not None and game_phrases.HEARD_CUT.search(original):
+            can_retry = retry_available and self.model not in COHERE and samples is not None
+            if can_retry and game_phrases.HEARD_CUT.search(original):
                 retry_available = False
                 try:
                     retry, _ = self.transcribe(samples, source, beam=beam, prompt=game_phrases.ASR_CONTEXT)
                 except (RuntimeError, ValueError):
                     retry = ""
                 model_text = game_phrases.confirmed_capture(original, retry)
-            elif samples is not None and not self.radeon and self.model not in COHERE:
+            elif can_retry and not self.radeon:
                 # Only faster-whisper exposes a selectable beam. Share the one
                 # retry with the capture prompt and repeated-tail verification.
                 check_beam = self.rules.radio_recheck(original, self.map_name, self.map_mode)

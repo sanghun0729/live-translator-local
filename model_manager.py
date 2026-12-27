@@ -9,7 +9,8 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 
 from benchmark import recommend
-from models import COHERE, CATALOG, ROOT, RADEON_EN, available_models, install, installed, needed, requirements
+from models import (COHERE, CATALOG, ROOT, RADEON_EN, TINYASR, available_models, install,
+                    installed, needed, requirements, tinyasr_native)
 
 
 def volume(n):
@@ -22,6 +23,8 @@ def approval_text(plan):
     lines = [f"{key}    {volume(sum(files.values()))}" for key, files in plan.items() if files]
     total = sum(sum(files.values()) for files in plan.values())
     disk = ""
+    if any(key in plan for key in TINYASR):
+        lines.append("TinyASR · GPL 3.0 · 영어 입력 실험용. 게임 무전은 표현이 누락될 수 있습니다.")
     if plan.get("nllb"):
         lines.append("NLLB · CC BY-NC 4.0 비상업용 모델입니다.")
     if plan.get("bergamot-node"):
@@ -66,7 +69,10 @@ class TestDialog:
     """Shared approval, cancellation and sequential worker lifecycle for both comparisons."""
 
     def format_score(self, result):
-        return f"{result['seconds']:.2f}초 · 영어 오류 {result['errors']}/{result['words']}단어"
+        score = f"{result['seconds']:.2f}초 · 영어 오류 {result['errors']}/{result['words']}단어"
+        if result.get("model") in TINYASR:
+            score += " · " + ("WASM" if "WASM" in result["device"] else "네이티브")
+        return score
 
     def destroyed(self, event):
         if event.widget is self.win:
@@ -212,24 +218,29 @@ class ModelManager(TestDialog):
             col = 0
             if row < 2 + len(self.sizes):
                 size = self.sizes[row-2]
-                value = tk.BooleanVar(value=size == selected or (size not in COHERE and installed(key)))
+                auto_check = selected not in TINYASR and size not in COHERE + TINYASR
+                value = tk.BooleanVar(value=size == selected or (auto_check and installed(key)))
                 self.checked[size] = value
-                title = f"{size} (영어 전용)" if size == RADEON_EN else size
+                title = f"{size} (영어 전용)" if size == RADEON_EN or size in TINYASR else size
                 box = ttk.Checkbutton(frame, text=title, variable=value)
                 self.inputs.append(box)
                 box.grid(row=row, column=col, sticky="w")
                 fmt = "Cohere 2.0" if size in COHERE else "GGML" if device == "vulkan" else "CTranslate2"
+                if size in TINYASR:
+                    fmt = "INT4 · 네이티브" if tinyasr_native() else "INT4 · WASM"
                 label = self.scores[size] = tk.StringVar(value="—")
                 ttk.Label(frame, textvariable=label, wraplength=240).grid(row=row, column=4, sticky="w", padx=6)
             else:
                 fmt = "Cohere 전용" if key.startswith("cohere-") else "공통 필수"
+                if key.startswith("tinyasr-") or (key == "bergamot-node" and translator != "bergamot"):
+                    fmt = "TinyASR 전용"
                 label = CATALOG[key].get("label") or ("NLLB 번역" if key == "nllb" else "Vulkan 런타임")
                 ttk.Label(frame, text=label).grid(row=row, column=0, sticky="w")
             total = sum(f["bytes"] for f in CATALOG[key]["files"].values())
             self.states[key] = tk.StringVar()
             for idx, widget in enumerate((ttk.Label(frame, text=fmt), ttk.Label(frame, text=volume(total)),
                                           ttk.Label(frame, textvariable=self.states[key])), start=1):
-                widget.grid(row=row, column=idx, sticky="w", padx=6, pady=4)
+                widget.grid(row=row, column=idx, sticky="w", padx=6, pady=2 if len(keys) > 10 else 4)
         actions = ttk.Frame(frame)
         action_row = len(keys) + 2
         actions.grid(row=action_row, column=0, columnspan=5, sticky="w", pady=(14, 7))
@@ -244,10 +255,18 @@ class ModelManager(TestDialog):
         self.message = tk.StringVar(value="4.1초 영어 음성의 전사 오류와 한국어 자막 처리 시간을 비교합니다.")
         ttk.Label(frame, textvariable=self.message, wraplength=620, justify="left").grid(
             row=action_row+1, column=0, columnspan=5, sticky="w")
+        if any(m in self.sizes for m in TINYASR):
+            self.message.set("TinyASR은 영어 CPU 실험용입니다. 4.1초 예제의 오류 수는 게임 무전 정확도와 다릅니다.")
         self.results = {}
         if connect:
             def choose_folder():
                 connect(win)
+                if keys != self.dependencies(self.sizes):
+                    # The new folder may supply a verified native TinyASR runtime.
+                    win.destroy()
+                    ModelManager(parent, device, device_label, threads, selected, apply, connect,
+                                 profile, game_args, source, translator)
+                    return
                 self.choice = None
                 self.results.clear()
                 for score in self.scores.values():
@@ -283,6 +302,8 @@ class ModelManager(TestDialog):
 
     def recommendation(self):
         self.choice, reason = recommend(self.results)
+        if self.choice in TINYASR:
+            reason = "영어 예제 기준 · 게임 무전의 숫자와 용어는 확인 필요"
         label = f"추천 모델 {self.choice} · " if self.choice else ""
         device = self.results.get(self.choice, {}).get("device")
         return label + reason + (f" · {device}" if device else "")

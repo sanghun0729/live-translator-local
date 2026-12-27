@@ -90,3 +90,13 @@ https://github.com/sanghun0729/live-translator-local/blob/v0.16.0/assets/bergamo
 NVIDIA CUDA 및 cuDNN에는 NVIDIA 조건이 적용됩니다.
 https://docs.nvidia.com/cuda/eula/index.html
 다른 선택 구성의 원 배포처와 버전은 models.json, radio/downloads.json 및 SBOM에 있습니다.
+
+TinyASR (선택 설치, 영어 입력)
+Telegram TinyASR의 공식 코드와 모델에는 GPL 3.0 이상 조건이 적용됩니다.
+앱에서 선택하면 사용자의 PC에서 원본을 직접 받습니다. 소스와 고지는 아래에 있습니다.
+https://github.com/dkaraush/tinyasr/tree/39021c5372df3d311c9968583c60331e03ab097b
+https://huggingface.co/TelegramMessenger/TinyASR/tree/7a22af6ecb5b28aab96afb92be6b528b079a4d7d
+notices/TinyASR.txt
+학습 데이터 YODAS v3와 Silero VAD의 고지는 원 프로젝트를 참고하세요.
+https://huggingface.co/datasets/espnet/yodas3
+https://github.com/snakers4/silero-vad

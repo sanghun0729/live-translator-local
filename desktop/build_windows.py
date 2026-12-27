@@ -113,7 +113,7 @@ def sbom(components, runtime, sources, app, exe, delta=None):
                                "externalReferences": [{"type": "distribution", "url": entry["url"]}]})
     for key, data in json.loads((ROOT/"models.json").read_text(encoding="utf-8-sig")).items():
         url = data.get("source") or data.get("url") or f"https://huggingface.co/{data['repo']}/tree/{data['revision']}"
-        components.append({"type":"library" if data.get("unpacked") or key in ("vulkan-runtime","bergamot-wasm","bergamot-node") else "machine-learning-model",
+        components.append({"type":"library" if data.get("unpacked") or key in ("vulkan-runtime","bergamot-wasm","bergamot-node","tinyasr-wasm") else "machine-learning-model",
                            "name":key, "version":data["revision"], "scope":"optional",
                            "externalReferences":[{"type":"distribution","url":url}]})
         if "license" in data:

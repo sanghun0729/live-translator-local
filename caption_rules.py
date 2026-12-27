@@ -57,11 +57,12 @@ def _spellings(names):
 class _ProtectedText(str):
     """String accepted by SentencePiece, carrying this utterance's restoration data."""
 
-    def __new__(cls, encoded, original, terms, selection):
+    def __new__(cls, encoded, original, terms, selection, suffix=None):
         value = super().__new__(cls, encoded)
         value.original = original
         value.terms = tuple(terms)
         value.selection = selection
+        value.suffix = suffix
         return value
 
 
@@ -196,11 +197,21 @@ def _local_call(text):
     return ", ".join(numbers) + text[len(body):]
 
 
+def _radio_korean(source):
+    # "로지 마크" contains "지 마", which otherwise looks like a prohibition.
+    return re.sub(r"(?<![가-힣])로지(?=\s*마크)", "보급차", source)
+
+
 def prepare(text: str, source: str, target: str, *, squad: bool, map_name: str | None = None,
             mode: str | None = None, audio_seconds: float = 0.0, verify_first_half=None) -> CaptionInput | None:
     """Return None for a filtered cue. Keep the supplied transcript for original-text display."""
     if squad and (source, target) == ("ko", "en"):
         direct = rules.short_radio_call(text, "ko")
+        if direct is None:
+            normalized = _radio_korean(text)
+            phrase = rules.direct(normalized)
+            if phrase and not rules.quality_issues(normalized, phrase):
+                direct = phrase
         prepared = text if direct else rules.prepare_source(text)
         if prepared != text:
             prepared = _ProtectedText(prepared, text, (), None)
@@ -240,10 +251,17 @@ def prepare(text: str, source: str, target: str, *, squad: bool, map_name: str |
             direct = label + "마이크가 계속 켜져 있어요."
         if direct is not None:
             return CaptionInput(rules.HOT_MIC_CALL.sub(rules.expand_hot_mic, text), direct, verified)
+        # A full HAB/rally report can follow an unrelated offer. Translate only
+        # the offer, keeping all placeholders and the suffix local to this cue.
+        prefix, suffix = text, None
+        if pair := rules.split_building_report(text):
+            suffix = rules.standalone_radio_translation(pair[1])
+            if suffix:
+                prefix = pair[0]
         encoded, terms = rules.prepare_radio_source(
-            text, local_spans=lambda rewritten: _local_spans(rewritten, map_name, mode))
+            prefix, local_spans=lambda rewritten: _local_spans(rewritten, map_name, mode))
         if terms or encoded != text or selection:
-            encoded = _ProtectedText(encoded, text, terms, selection)
+            encoded = _ProtectedText(encoded, text, terms, selection, suffix)
         return CaptionInput(encoded, None, verified)
 
 
@@ -260,11 +278,14 @@ def finish(model_text: str, translated: str, source: str, target: str, *, squad:
     if not squad:
         return CaptionOutput(translated)
     if (source, target) == ("ko", "en"):
-        model_text = getattr(model_text, "original", model_text)
+        model_text = _radio_korean(getattr(model_text, "original", model_text))
         corrected = rules.correct_reverse_radio_meaning(model_text, translated)
         corrected = rules.polish(model_text, corrected)
         corrected, _ = rules.correct_numbered_squads(corrected, model_text)
-        return CaptionOutput(corrected, tuple(rules.quality_issues(model_text, corrected)))
+        issues = rules.quality_issues(model_text, corrected)
+        if re.search(r"발견하면|발견한다면", model_text) and not re.search(r"\b(if|when)\b", corrected, re.I):
+            issues.append("발견 조건 누락 의심")
+        return CaptionOutput(corrected, tuple(dict.fromkeys(issues)))
     if (source, target) != ("en", "ko"):
         return CaptionOutput(translated)
     with _scope(getattr(model_text, "selection", None)):
@@ -278,6 +299,10 @@ def _finish_english(model_text, translated):
                 translated = _restore_terms(translated, model_text.terms)
             except ValueError:
                 return CaptionOutput("용어 복원 실패 · " + model_text.original, ("용어 복원 실패",))
+        if model_text.suffix:
+            translated = translated.rstrip()
+            separator = " " if translated.endswith((".", "!", "?")) else ". "
+            translated += separator + model_text.suffix
         model_text = model_text.original
     corrected = rules.correct_owned_squad(model_text, translated)
     corrected = rules.correct_squad_echelon(model_text, corrected)

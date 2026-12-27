@@ -78,6 +78,8 @@ def sbom(components, runtime, sources, app, exe, delta=None):
     components.append({"type": "library", "name": "improvement-translator", "version": revision,
                        "externalReferences": [{"type": "vcs", "url":
                            "https://github.com/sanghun0729/improvement-translator/tree/" + revision}]})
+    snapshot = json.loads((ROOT / "desktop/squad-sync.json").read_bytes())
+    components.append({"type": "library", "name": "squad-offline-rules", "version": snapshot["revision"]})
     for file in (runtime, sources, app, exe, delta, ROOT / "THIRD-PARTY.txt"):
         if file is None:
             continue

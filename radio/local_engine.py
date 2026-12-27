@@ -169,10 +169,17 @@ class Models:
                 source = engine.transcribe(source, "ko")[0]
                 if not source:
                     raise ValueError("말소리를 확인하세요.")
-            (text,) = engine.decode_batch([source], "ko", "en")
+            import caption_rules
+
+            item = caption_rules.prepare(source, "ko", "en", squad=True)
+            warnings = ["기본 번역 · 무전 표현을 확인한 뒤 수동 재생하세요."]
+            if item.direct_translation:
+                return source, item.direct_translation, warnings
+            (text,) = engine.decode_batch([item.model_text], "ko", "en")
             if not text:
                 raise ValueError("번역이 완결되지 않았습니다.")
-            return source, text, ["기본 번역 · 무전 표현을 확인한 뒤 수동 재생하세요."]
+            output = caption_rules.finish(item.model_text, text, "ko", "en", squad=True)
+            return source, output.text, [*warnings, *output.warnings]
         if self.public:
             uncertain = False
             if not isinstance(source, str):
